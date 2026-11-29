@@ -2,7 +2,7 @@
   "name": "tiermux",
   "displayName": "TierMux",
   "description": "Free agentic AI coding assistant for VS Code. Multiplexes many free-tier LLM providers into one self-healing surface — auto-routes, auto-fails-over, learns your codebase. Zero setup with keyless providers; bring your own keys anytime.",
-  "version": "3.0.7",
+  "version": "3.1.0",
   "publisher": "mainul-islam",
   "license": "MIT",
   "repository": {
@@ -379,8 +379,9 @@
       "properties": {
         "tiermux.agent.autoContinueRounds": {
           "type": "number",
-          "default": 2,
-          "description": "How many times per message TierMux presses Continue itself when an agent turn stops unfinished after real progress (files changed or a todo completed). Each round is more model requests. 0 = always wait for you."
+          "default": -1,
+          "minimum": -1,
+          "description": "How many times per message TierMux presses Continue itself when an agent turn stops unfinished after real progress (files changed or a todo completed). -1 (default) = no round budget: it keeps working while each round does new work, and hands the turn back to you when two rounds in a row add nothing new, when it stops for no progress, or on Stop. 0 = always wait for you. A positive number is a hard round cap. Each round is more model requests."
         },
         "tiermux.agent.maxStepsPerTurn": {
           "type": "number",
@@ -407,9 +408,9 @@
         },
         "tiermux.agent.hedgeAfterMs": {
           "type": "number",
-          "default": 0,
+          "default": 8000,
           "minimum": 0,
-          "description": "Delayed hedging, off by default (0). When a model has produced nothing this long after its request opened, the next model is started alongside it and whichever answers first serves the step. Costs one extra request, and only on the steps where the first model was that slow. Try 6000–10000. A pinned model never hedges (it runs alone)."
+          "description": "Delayed hedging, on by default (8000). When a model has produced nothing this long after its request opened, the next model is started alongside it and whichever answers first serves the step — the one wait serial failover cannot hide. It costs one extra request, and only on the steps where the first model was that slow. 0 turns it off. A pinned model never hedges, and neither does a custom/local endpoint (a cold local load is not a stall)."
         },
         "tiermux.agent.chainDeadlineMs": {
           "type": "number",
@@ -696,6 +697,8 @@
     "test:e2e:capacity-wait": "esbuild scripts/capacityWait.e2e.ts --bundle --platform=node --format=cjs --external:vscode --external:@vscode/ripgrep --outfile=dist/capacityWait.e2e.cjs && node -r ./scripts/vscodeMock.cjs dist/capacityWait.e2e.cjs",
     "test:e2e:custom-endpoint": "esbuild scripts/customEndpoint.e2e.ts --bundle --platform=node --format=cjs --external:vscode --external:@vscode/ripgrep --outfile=dist/customEndpoint.e2e.cjs && node -r ./scripts/vscodeMock.cjs dist/customEndpoint.e2e.cjs",
     "test:e2e:auto-continue": "esbuild scripts/autoContinue.e2e.ts --bundle --platform=node --format=cjs --outfile=dist/autoContinue.e2e.cjs && node dist/autoContinue.e2e.cjs",
+    "test:e2e:settings-defaults": "esbuild scripts/settingsDefaults.e2e.ts --bundle --platform=node --format=cjs --outfile=dist/settingsDefaults.e2e.cjs && node dist/settingsDefaults.e2e.cjs",
+    "test:e2e:command-timeout": "esbuild scripts/commandTimeout.e2e.ts --bundle --platform=node --format=cjs --external:vscode --outfile=dist/commandTimeout.e2e.cjs && node -r ./scripts/vscodeMock.cjs dist/commandTimeout.e2e.cjs",
     "test:e2e:steer": "esbuild scripts/steer.e2e.ts --bundle --platform=node --format=cjs --external:vscode --outfile=dist/steer.e2e.cjs && node -r ./scripts/vscodeMock.cjs dist/steer.e2e.cjs",
     "test:e2e:todo-merge": "esbuild scripts/todoMerge.e2e.ts --bundle --platform=node --format=cjs --external:vscode --external:@vscode/ripgrep --outfile=dist/todoMerge.e2e.cjs && node -r ./scripts/vscodeMock.cjs dist/todoMerge.e2e.cjs",
     "test:e2e:read-loop": "esbuild scripts/readLoop.e2e.ts --bundle --platform=node --format=cjs --external:vscode --external:@vscode/ripgrep --outfile=dist/readLoop.e2e.cjs && node -r ./scripts/vscodeMock.cjs dist/readLoop.e2e.cjs",

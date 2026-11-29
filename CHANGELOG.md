@@ -5,6 +5,57 @@ All notable changes to TierMux are documented here. The format is loosely
 
 ## [Unreleased]
 
+## [3.1.0] — 2026-12-08
+
+### Fixed — a command-timeout setting that did nothing (2026-12-08)
+
+- **`tiermux.agent.commandTimeoutMs` now reaches the shell tool.** It was declared in `package.json`,
+  rendered in the settings UI, and read by nothing: `runCommand` hardcoded the same 120 000 ms, so
+  raising or lowering it changed no behaviour — the exact failure mode the reliability plan called
+  out, and invisible because the default matched. Found by the new `test:e2e:settings-defaults`
+  scan. An explicit per-call `timeoutMs` still wins, and an unusable value falls back to 120 000.
+
+### Added — two harness suites that pin what the defaults promise (2026-12-08)
+
+- `test:e2e:settings-defaults` — every settings row must exist in `package.json`, match its type,
+  stay inside its declared range, and be READ somewhere in `src/`; the latency/autonomy/spend
+  defaults (hedge 8 000, auto-Continue unlimited, step cap 200, the stall gates) are pinned so a
+  future edit cannot quietly revert them.
+- `test:e2e:command-timeout` — proves the wiring above at the tool boundary (setting kills a long
+  command, the call argument still wins, `0` falls back).
+- `autoContinue.e2e.ts` grew a whole-message simulation: the gate plus the progress ledger driven
+  exactly as the host drives them (200 progressing rounds continue; a two-file ping-pong stops at
+  the second stale round; Stop/stuck end it; a new message starts clean).
+- `router-sticky` 40b–40g — a custom/local head is never hedged, the shipped 8 s default does not
+  race a sub-second head, a standby that dies on its own leaves the head to serve, and an adopted
+  standby that dies mid-reply fails over to the next candidate.
+
+### Changed — delayed hedging is on by default (2026-12-08)
+
+- **A silent model no longer owns the step for 30–60 s.** `tiermux.agent.hedgeAfterMs` now defaults
+  to 8 000 (was 0 = off): when the head has produced nothing that long after its request opened,
+  the next candidate is started alongside it and whichever answers first serves the step. The
+  smoke bench's slowest query spent 203 s waiting on a head nobody was racing. `0` still turns it
+  off, and the cost stays where it was — one extra request, only on the steps where the head was
+  that slow.
+- **A custom/local head is never hedged.** Every other time gate exempts custom/local endpoints
+  because a cold load legitimately takes minutes; hedging did not, so with the new default an
+  Ollama/LM Studio model still loading would lose its step to a cloud candidate and spend that
+  candidate's quota for nothing.
+- **`hedgeAfterMs: 0` is honoured again.** The settings reader treated `0` as "unset" and returned
+  the default, which was harmless only while the default was `0` itself; with the default at
+  8 000 that would have made the off switch do nothing.
+
+### Changed — auto-Continue is unlimited (2026-12-08)
+
+- **An agent turn no longer stops after a couple of rounds and waits for the Continue button.**
+  `tiermux.agent.autoContinueRounds` defaults to `-1` (no round budget): the host keeps pressing
+  Continue while each round does real work. It hands the turn back when a round changes nothing,
+  when two rounds in a row add no new file and complete no new todo (the "going in circles" case),
+  when the engine stops for no progress, or on Stop. `0` still means "always wait for me", and a
+  positive number is still a hard cap. Each round is still gated on work — files changed or a todo
+  completed — so a turn that is merely chatting with itself stops immediately.
+
 ### Changed — AI SDK 7.0.181 (2026-11-24)
 
 - **A reply cut off by a dropped connection is a resumable pause, not a "complete" answer.**
