@@ -5,7 +5,7 @@ All notable changes to TierMux are documented here. The format is loosely
 
 ## [Unreleased]
 
-## [3.1.0] — 2026-12-08
+## [3.0.8] — 2026-12-08
 
 ### Fixed — a command-timeout setting that did nothing (2026-12-08)
 
