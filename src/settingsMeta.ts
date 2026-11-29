@@ -22,8 +22,10 @@ export const SETTINGS_META: SettingMeta[] = [
     desc: 'Log per-turn timing (model selection, first token) and engine events to the "TierMux Diag" output channel — for diagnosing slow turns.' },
   { key: 'agent.commandApproval', label: 'Command approval mode', type: 'enum', enum: ['always', 'allowlist', 'never'],
     desc: 'How the agent\'s runCommand tool is gated before running shell commands.' },
-  { key: 'agent.autoContinueRounds', label: 'Auto-Continue rounds', type: 'number', min: 0, max: 10,
-    desc: 'How many times per message TierMux presses Continue itself when an agent turn stops unfinished after real progress (files changed or a todo completed). Each round is more model requests. 0 = always wait for you.' },
+  // -1, not 0: unlimited is the DEFAULT since 2026-12-08 (the Continue button after two rounds was
+  // the complaint). The stall bound lives in session/autoContinue.ts, not in this number.
+  { key: 'agent.autoContinueRounds', label: 'Auto-Continue rounds', type: 'number', min: -1, max: 50,
+    desc: 'How many times per message TierMux presses Continue itself when an agent turn stops unfinished after real progress (files changed or a todo completed). -1 (default) = no round budget: it keeps working while each round does new work, and hands the turn back to you when two rounds in a row add nothing new, when it stops for no progress, or on Stop. 0 = always wait for you. A positive number is a hard cap. Each round is more model requests.' },
   { key: 'agent.maxStepsPerTurn', label: 'Max steps per turn', type: 'number', min: 0, max: 500,
     desc: 'Cap on model round-trips in one agent turn. The default 200 is a runaway backstop — real turns end long before it. A turn stopped by the cap is marked resumable and Continue picks it up with the full transcript. Lower it for quota-constrained unattended runs; 0 removes the cap entirely.' },
   { key: 'agent.maxConcurrentRuns', label: 'Max concurrent runs', type: 'number', min: 1, max: 10,
@@ -37,7 +39,7 @@ export const SETTINGS_META: SettingMeta[] = [
   { key: 'agent.streamIdleTimeoutMs', label: 'Mid-reply stall timeout (ms)', type: 'number', min: 0, max: 600000,
     desc: 'Ceiling on silence after a reply has started. No data for this long mid-reply means the connection stalled: the stream is abandoned and the next model continues behind a visible seam. 0 turns it off; custom/local endpoints and pinned models are exempt.' },
   { key: 'agent.hedgeAfterMs', label: 'Hedge after (ms)', type: 'number', min: 0, max: 120000,
-    desc: 'Delayed hedging, off by default (0). When a model has produced nothing this long after its request opened, the next model is started alongside it and whichever answers first serves the step. Costs one extra request, and only on the steps where the first model was that slow. Try 6000–10000. A pinned model never hedges.' },
+    desc: 'Delayed hedging, on by default (8000). When a model has produced nothing this long after its request opened, the next model is started alongside it and whichever answers first serves the step. Costs one extra request, and only on the steps where the first model was that slow. 0 turns it off. A pinned model never hedges, and neither does a custom/local endpoint (a cold local load is not a stall).' },
   { key: 'agent.chainDeadlineMs', label: 'Failover chain deadline (ms)', type: 'number', min: 5000, max: 600000,
     desc: 'Auto mode stops STARTING new failover candidates once the chain has spent this long on one request (a model already streaming is never interrupted).' },
   { key: 'agent.autoCompactThreshold', label: 'Auto-compact threshold', type: 'number', min: 0, max: 1, step: 0.05,

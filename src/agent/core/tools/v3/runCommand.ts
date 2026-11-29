@@ -18,6 +18,21 @@ const DEFAULT_TIMEOUT_MS = 120_000;
 const MAX_TIMEOUT_MS = 600_000;
 const STREAM_CAP = 10 * 1024;
 
+/** Default ceiling for one command — `tiermux.agent.commandTimeoutMs` (default 120 000, the value
+ *  this used to hardcode). The setting was declared, rendered in the settings UI and read by
+ *  nothing, i.e. raising or lowering it did nothing; found by `test:e2e:settings-defaults`'s
+ *  "every declared setting is read" scan (2026-12-08). The tool's own `timeoutMs` argument still
+ *  wins, capped at MAX_TIMEOUT_MS. Lazy require: `core/` must load without a VS Code host. */
+function defaultTimeoutMs(): number {
+  try {
+    const vscode = require('vscode') as typeof import('vscode');
+    const v = vscode?.workspace?.getConfiguration?.('tiermux.agent')?.get<number>('commandTimeoutMs', DEFAULT_TIMEOUT_MS);
+    return typeof v === 'number' && v > 0 ? v : DEFAULT_TIMEOUT_MS;
+  } catch {
+    return DEFAULT_TIMEOUT_MS; // headless/library caller with no vscode shim
+  }
+}
+
 export interface CommandBindings {
   abortSignal?: AbortSignal;
   sessionId?: string;
@@ -75,7 +90,7 @@ export function createRunCommandTool(bindings: CommandBindings = {}) {
         const merged = bindings.abortSignal || options.abortSignal
           ? AbortSignal.any([bindings.abortSignal, options.abortSignal].filter((s): s is AbortSignal => !!s))
           : undefined;
-        const timeout = Math.min(timeoutMs && timeoutMs > 0 ? timeoutMs : DEFAULT_TIMEOUT_MS, MAX_TIMEOUT_MS);
+        const timeout = Math.min(timeoutMs && timeoutMs > 0 ? timeoutMs : defaultTimeoutMs(), MAX_TIMEOUT_MS);
 
         const res = await runShell(command, { cwd: workdir, timeoutMs: timeout, signal: merged, streamCap: STREAM_CAP });
         if (res.error?.startsWith('spawn failed')) return res.error;

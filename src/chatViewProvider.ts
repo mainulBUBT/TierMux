@@ -49,7 +49,7 @@ import { appendLearned } from './context/userMemory';
 import { invalidatePromptContext } from './context/promptContext';
 import { resolveExecutionProfile } from './agent/executionProfile';
 import { structurePlanSteps, formatStructuredSteps, formatPlanForCard, isCleanNumberedList, renderPlanMarkdown } from './agent/planStructurer';
-import { continuePrompt, DEFAULT_AUTO_CONTINUE_ROUNDS, shouldAutoContinue } from './session/autoContinue';
+import { continuePrompt, DEFAULT_AUTO_CONTINUE_ROUNDS, shouldAutoContinue, emptyLedger, recordRound } from './session/autoContinue';
 import { deriveTitleFrom, looksLikeActionablePlan, sanitizeTitle, planStepsToTodos, titleDecision } from './session/titles';
 
 import { loadSkills, invalidateSkillsCache, skillInstructions } from './context/skills';
@@ -289,6 +289,10 @@ interface Session {
   lastMode?: AgentMode;
   /** Continues the host pressed itself since the user last sent a message. */
   autoContinues?: number;
+  /** Cross-round progress ledger for auto-Continue: every path and completed todo this message
+   *  has already moved, plus how many rounds in a row added nothing new (`stalled`). Reset by a
+   *  user send. Plain arrays, because a session is persisted as JSON. */
+  autoLedger?: { paths: string[]; todos: string[]; stalled: number };
   /** The mode a Continue should resume in — set wherever a turn ends paused. `lastMode` cannot serve:
    *  executePlanRun never updates it, so after Execute it still read 'plan'. */
   resumeMode?: AgentMode;
@@ -2294,6 +2298,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     // off it so leftover completed/pending todos from a PRIOR turn can't trigger a false continue.
     const todosAtSendStart = s.lastTodos;
     s.autoContinues = 0;
+    s.autoLedger = undefined;
     let autoNext = false;
 
     const release = await this.acquireRunSlot(s.id);
@@ -2453,6 +2458,14 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   }
 
   private wantsAutoContinue(s: Session, mode: string, resumable: boolean, result: AgentResult, completedBefore: number): boolean {
+    const completed = (s.lastTodos ?? []).filter((t) => t.status === 'completed');
+    // Unlimited auto-Continue (the default) still needs a cross-round stall bound: "this round
+    // changed a file" is satisfied for ever by a ping-pong between the same two files, which is
+    // exactly the "it is going in circles — let me in" case. New = a path, or a completed todo,
+    // this message has not moved before. Two stalled rounds in a row end the chain; the Continue
+    // button stays, so the user takes over with the full transcript.
+    const ledger = s.autoLedger ?? (s.autoLedger = emptyLedger());
+    const stalled = recordRound(ledger, (result.changedFiles ?? []).map((f) => f.path), completed.map((t) => t.content));
     return shouldAutoContinue({
       mode,
       resumable,
@@ -2460,9 +2473,10 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       stopReason: result.stopReason,
       changedFiles: result.changedFiles?.length ?? 0,
       completedBefore,
-      completedAfter: (s.lastTodos ?? []).filter((t) => t.status === 'completed').length,
+      completedAfter: completed.length,
       used: s.autoContinues ?? 0,
       max: vscode.workspace.getConfiguration('tiermux.agent').get<number>('autoContinueRounds', DEFAULT_AUTO_CONTINUE_ROUNDS),
+      stalledRounds: stalled,
     });
   }
 

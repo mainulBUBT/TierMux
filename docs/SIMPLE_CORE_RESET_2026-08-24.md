@@ -146,6 +146,9 @@ npm run test:e2e:foundation       # THE contract: tool→answer · abort · askQ
 npm run test:e2e:close-loop       # act-gap / report-gap nudge — and the cases that must NOT be nudged
 npm run test:e2e:length-continue  # finish 'length' → ONE continuation; no chaining with the nudge
 npm run test:e2e:tool-offer       # mode-filtered toolset + the small-window coordination drop
+npm run test:e2e:auto-continue    # unlimited auto-Continue gate + the cross-round stall ledger
+npm run test:e2e:settings-defaults # shipped defaults are pinned; no declared setting is unread
+npm run test:e2e:command-timeout  # commandTimeoutMs actually reaches the shell tool
 npm run test:e2e:exit-plan-mode   # plan mode's tool boundary (docs/PLAN_MODE_TOOL_BOUNDARY_2026-08-31.md)
 npm run test:e2e:compact-budget   # per-window prune target (executionProfile), not a flat constant
 npm run test:e2e:router-sticky    # Auto keeps step 1's model for the turn; rotation is per turn, failover intact
@@ -303,3 +306,29 @@ by `ageToolOutputs` / tier-2 prune / condense. Fixes, none of which judge answer
   `tiermux.agent.diagTrace` on). Deliberately NOT added: verification chips/buttons, a verifier agent,
   extra model rounds, new step caps. Tests: `test:e2e:code-intel`, `test:e2e:grep-options`.
 
+
+
+## 2026-12-08 — auto-Continue is unlimited, bounded by WORK (owner request)
+
+Live complaint: "after a few rounds Continue appears — I don't want that; it should keep working,
+and only hand back to me when it is going in circles." The 2026-11-04 rule (at most
+`tiermux.agent.autoContinueRounds` = 2 host-pressed continues per message) was the cause. What
+changed, all in the host (`session/autoContinue.ts` + `chatViewProvider.wantsAutoContinue`) —
+**the engine was not touched**, and no new judgment was added:
+
+- **`AUTO_CONTINUE_UNLIMITED = -1` is the default.** `max < 0` means "no round budget"; `0` still
+  means "always wait for me"; a positive number is still a hard cap. `package.json` and the
+  settings UI now declare -1 as the default, minimum -1.
+- **The per-round progress gate is unchanged:** a round continues only if it changed a file or
+  completed a todo, never after Stop, never on a `stuck` stop, never in ask/plan mode.
+- **ONE new mechanical bound — the stall ledger.** "This round changed a file" alone is satisfied
+  for ever by a ping-pong between the same two files. The host now keeps, per message, the paths
+  and completed todos it has already moved (`Session.autoLedger`, reset by a user send). A round
+  that adds no NEW path and no NEW todo is stalled; `MAX_STALLED_ROUNDS` (2) in a row ends the
+  chain and the Continue button takes over with the full transcript. Two, not one: a fix round
+  that re-touches a known file (edit → verify fails → edit) is normal work. The trigger is the
+  work ledger, never how the answer reads.
+
+`test:e2e:auto-continue` pins every case, including "round 40 still continues" and "two stalled
+rounds hand the turn back". `scripts/agentBench.ts` keeps the same ledger so the bench measures
+what the host does.

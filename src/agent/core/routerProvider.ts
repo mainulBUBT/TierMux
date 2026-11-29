@@ -152,17 +152,32 @@ function chainDeadlineMs(): number {
   return agentNumberSetting('chainDeadlineMs', 60_000);
 }
 
-/** Delayed hedge, opt-in. When a candidate has produced no content this long after the request
- *  opened, the NEXT candidate is opened as a standby and whichever produces content first serves
- *  the step. A slow start is the one wait serial failover cannot hide: the head is silent and the
+/** Delayed hedge. When a candidate has produced no content this long after the request opened,
+ *  the NEXT candidate is opened as a standby and whichever produces content first serves the
+ *  step. A slow start is the one wait serial failover cannot hide: the head is silent and the
  *  next candidate is not even dialled until a 30–60 s gate cuts the head. The loser is aborted
  *  before it has shown anything, and the standby's buffered chunks are adopted by the normal loop,
- *  so it is never dialled twice. Costs one extra request on exactly the steps where the head was
- *  that slow. Off by default — the owner deferred hedging in 2026-09 over free-tier 429 cascades.
- *  `tiermux.agent.hedgeAfterMs` (default 0 = off). Never for a pinned model (it runs alone).
- *  Test: router-sticky. */
+ *  so it is never dialled twice.
+ *
+ *  ON by default since 2026-12-08 (owner request; it had been deferred in 2026-09 over free-tier
+ *  429 cascades). Evidence for turning it on: the smoke bench's E2 took 203 s to its first token
+ *  with nobody else dialled — the head was silent and serial failover had nothing running
+ *  (` .benchmarks/2026-07-04T18-48-18-775Z-smoke.json`). It costs one extra request on exactly the
+ *  steps where the head was that slow.
+ *  `tiermux.agent.hedgeAfterMs` — 0 turns it off. Never for a pinned model (it runs alone) or a
+ *  custom/local head (see hedgeFor). Test: router-sticky. */
+const HEDGE_AFTER_MS_DEFAULT = 8_000;
 function hedgeAfterSetting(): number {
-  return agentNumberSetting('hedgeAfterMs', 0);
+  try {
+    const vscode = require('vscode') as typeof import('vscode');
+    const v = vscode?.workspace?.getConfiguration?.('tiermux.agent')?.get<number>('hedgeAfterMs', HEDGE_AFTER_MS_DEFAULT);
+    // 0 is a REAL value here ("never hedge"), not "unset". agentNumberSetting's `> 0` test would
+    // hand a deliberate 0 straight back to the default — the switch would silently do nothing now
+    // that the default is not 0 itself.
+    return typeof v === 'number' && v >= 0 ? v : HEDGE_AFTER_MS_DEFAULT;
+  } catch {
+    return HEDGE_AFTER_MS_DEFAULT; // headless/library caller with no vscode shim — routeOnce pattern
+  }
 }
 
 /** Every way an OpenAI-compatible provider spells "ran out of output budget". Only the exact
@@ -1009,6 +1024,12 @@ function createPickerProvider(providerOpts: RouterProviderOptions): LanguageMode
          *  the standby that beat it instead of retrying the loser with its next key. */
         let lostRace: Candidate | undefined;
         const hedgeAfter = providerOpts.pinnedModel ? 0 : hedgeAfterSetting();
+        /** 0 = this head is never raced. Same exemption every other time gate in this file
+         *  applies: a custom/local endpoint's cold load is not a stall (0 for pinned models is
+         *  already folded into `hedgeAfter`). Without this, a local Ollama/LM Studio model that
+         *  needed 30 s to load would lose its step to a cloud candidate AND burn that candidate's
+         *  quota — with hedging defaulting to on, that is every cold local start. */
+        const hedgeFor = (c: Candidate): number => (c.platform === 'custom' ? 0 : hedgeAfter);
         const isContent = (chunk: ChatCompletionChunk): boolean => {
           const choice = chunk.choices?.[0];
           if (!choice) return false;
@@ -1224,7 +1245,8 @@ function createPickerProvider(providerOpts: RouterProviderOptions): LanguageMode
                 // is kept for the loop to adopt; one still silent is released.
                 if (headWon || !s.hasContent) dropStandby(s);
               };
-              if (hedgeAfter > 0 && !nudged && !adopted) {
+              const hedgeMs = hedgeFor(c);
+              if (hedgeMs > 0 && !nudged && !adopted) {
                 hedgeTimer = setTimeout(() => {
                   void (async () => {
                     const opened = !standby;
@@ -1238,12 +1260,12 @@ function createPickerProvider(providerOpts: RouterProviderOptions): LanguageMode
                       lostRace = c;
                       hedgeDisarm(false);
                       ttftController.abort(new ProviderHttpError(
-                        `${provider.name} was still silent after ${hedgeAfter}ms — ${s.c.platform}::${s.c.modelId} answered first`, 408));
+                        `${provider.name} was still silent after ${hedgeMs}ms — ${s.c.platform}::${s.c.modelId} answered first`, 408));
                     };
                     if (s.hasContent) { lose(); return; }
                     s.onWin = lose;
                   })();
-                }, hedgeAfter);
+                }, hedgeMs);
               }
 
               // Time-to-first-chunk is NOT measured here any more (2026-09-05). It existed to

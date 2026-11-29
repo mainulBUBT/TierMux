@@ -483,12 +483,22 @@ async function runOnce(task: Task, rep: number, pinned: string | undefined, time
       const done = () => (curTodos ?? []).filter((t) => t.status === 'completed').length;
       let completedBefore = done();
       let history = messages;
+      // The same cross-round ledger the host keeps (chatViewProvider.wantsAutoContinue): a round
+      // that adds no new path and completes no new todo is stalled, and two in a row end the chain.
+      const seenPaths = new Set<string>();
+      const seenTodos = new Set((curTodos ?? []).filter((t) => t.status === 'completed').map((t) => t.content));
+      let stalled = 0;
       let r = await runAgentStream({ ...opts, messages, ...(todos ? { todos } : {}) });
       for (;;) {
         const open = (curTodos ?? []).filter((t) => t.status !== 'completed');
+        let fresh = 0;
+        for (const f of r.changedFiles ?? []) if (!seenPaths.has(f.path)) { seenPaths.add(f.path); fresh++; }
+        for (const t of (curTodos ?? []).filter((x) => x.status === 'completed')) if (!seenTodos.has(t.content)) { seenTodos.add(t.content); fresh++; }
+        stalled = fresh > 0 ? 0 : stalled + 1;
         const go = shouldAutoContinue({
           mode: 'agent', resumable: !r.failed && (!!r.paused || open.length > 0), cancelled: abort.signal.aborted, stopReason: r.stopReason,
-          changedFiles: r.changedFiles?.length ?? 0, completedBefore, completedAfter: done(), used: autoRounds, max: Number(process.env.AUTO_CONTINUE ?? DEFAULT_AUTO_CONTINUE_ROUNDS),
+          changedFiles: r.changedFiles?.length ?? 0, completedBefore, completedAfter: done(), used: autoRounds, stalledRounds: stalled,
+          max: Number(process.env.AUTO_CONTINUE ?? DEFAULT_AUTO_CONTINUE_ROUNDS),
         });
         if (!go) return r;
         autoRounds++;

@@ -25,6 +25,8 @@ function makeSources(fallback: FallbackEntry[]) {
       getFallback: () => fallback,
       getDisabledProviders: () => [],
       enabledByPriority: () => fallback.filter((e) => e.enabled).sort((a, b) => a.priority - b.priority),
+      // One custom/local endpoint so a `custom` candidate resolves — the hedge must exempt it.
+      getCustomEndpoints: () => [{ id: 'c_h4', name: 'local', baseUrl: 'http://127.0.0.1:11434/v1', type: 'openai-chat', models: [{ id: 'local-slow' }], createdAt: 1 }],
     },
     secrets: {
       getKeys: async (_p: string) => ['sk-test'],
@@ -417,7 +419,7 @@ async function main() {
     ok('33. unterminated tool calls are reported interrupted, not as a finished tool step', e.finish === 'interrupted', JSON.stringify({ finish: e.finish, parts: e.parts.map((p) => p.type) }));
   }
 
-  console.log('— delayed hedge (opt-in): a silent head is raced by the next candidate —');
+  console.log('— delayed hedge (on by default): a silent head is raced by the next candidate —');
   {
     // Releases a scripted body the way a real socket would when its request is aborted.
     const abortable = (c: ReadableStreamDefaultController<Uint8Array>, signal?: AbortSignal): void => {
@@ -456,12 +458,60 @@ async function main() {
     ok('38. a slow head that answers anyway still serves — nothing of the standby leaks in', !h2.error && h2.finish === 'stop' && h2.text === 'from the head', JSON.stringify({ finish: h2.finish, text: h2.text }));
     ok('39. with no failover reported and no candidate punished', failovers2.length === 0 && served2.join(',') === H2 && !isInCooldown('groq', H2) && !isInCooldown('groq', S2), JSON.stringify({ failovers2, served2, head: isInCooldown('groq', H2), standby: isInCooldown('groq', S2) }));
 
-    // H3: off by default — a silent head opens nothing.
+    // H3: the off switch — 0 is a real value, not "unset" (the default is 8000 since 2026-12-08).
     const H3 = 'h3-head', S3 = 'h3-standby';
     const ctl = new AbortController();
     setTimeout(() => ctl.abort(), 700);
-    const h3 = await streamOnce([entry('groq', H3, 0), entry('groq', S3, 1)], { [H3]: abortable, [S3]: (c) => answer(c, S3, 'never') }, {}, { abortSignal: ctl.signal });
-    ok('40. with hedging off (the default) no standby is opened', h3.dialed.join(',') === H3, h3.dialed.join(','));
+    const h3 = await streamOnce([entry('groq', H3, 0), entry('groq', S3, 1)], { [H3]: abortable, [S3]: (c) => answer(c, S3, 'never') }, { hedgeAfterMs: 0 }, { abortSignal: ctl.signal });
+    ok('40. with hedging turned off (hedgeAfterMs: 0) no standby is opened', h3.dialed.join(',') === H3, h3.dialed.join(','));
+
+    // H3b: with NO setting at all, the shipped default is what runs — 8 s, so a head that answers
+    // or is stopped within a second is never raced. Pins that the default is on-but-not-instant.
+    const H3b = 'h3b-head', S3b = 'h3b-standby';
+    const ctl3b = new AbortController();
+    setTimeout(() => ctl3b.abort(), 700);
+    const h3b = await streamOnce([entry('groq', H3b, 0), entry('groq', S3b, 1)], { [H3b]: abortable, [S3b]: (c) => answer(c, S3b, 'never') }, {}, { abortSignal: ctl3b.signal });
+    ok('40g. the shipped default (8 s) is not short enough to race a sub-second head', h3b.dialed.join(',') === H3b, h3b.dialed.join(','));
+
+    // H4: a custom/local head is never raced — a cold local load is not a stall. Without the
+    // exemption the standby would be dialled at 250 ms and take the step AND its quota.
+    // (A custom candidate's `::` prefix picks the endpoint; the wire carries the model id.)
+    const H4 = 'c_h4::local-slow', S4 = 'h4-standby';
+    const ctl4 = new AbortController();
+    setTimeout(() => ctl4.abort(), 700);
+    const h4 = await streamOnce([entry('custom', H4, 0), entry('groq', S4, 1)], { 'local-slow': abortable, [S4]: (c) => answer(c, S4, 'never') }, { hedgeAfterMs: 250 }, { abortSignal: ctl4.signal });
+    ok('40b. a custom/local head is never hedged', h4.dialed.join(',') === 'local-slow', h4.dialed.join(','));
+
+    // H5: the standby dies on its own (429 / network) before the head speaks. The head is left to
+    // serve the step, and the standby is not cooled down for a race it never entered.
+    const H5 = 'h5-head', S5 = 'h5-standby';
+    const failovers5: string[] = [];
+    const h5 = await streamOnce([entry('groq', H5, 0), entry('groq', S5, 1)], {
+      [H5]: (c, signal) => { abortable(c, signal); setTimeout(() => { try { answer(c, H5, 'head won late'); } catch { /* closed */ } }, 600); },
+      [S5]: () => { throw new TypeError('mock 429 for the standby'); },
+    }, { hedgeAfterMs: 150 }, { onFailover: (from) => failovers5.push(from) });
+    ok('40c. a standby that dies on its own leaves the head to serve the step',
+      !h5.error && h5.finish === 'stop' && h5.text === 'head won late' && failovers5.length === 0,
+      JSON.stringify({ error: h5.error instanceof Error ? h5.error.message : String(h5.error), text: h5.text, failovers5 }));
+    ok('40d. …and the standby is neither cooled down nor credited', !isInCooldown('groq', S5), String(isInCooldown('groq', S5)));
+
+    // H6: the standby WINS, is adopted, and then ITS stream dies. The chain must keep going to the
+    // next candidate behind the seam, keeping what the standby already said.
+    const H6 = 'h6-head', S6 = 'h6-standby', R6 = 'h6-rescue';
+    const part = (model: string, text: string): Uint8Array => new TextEncoder()
+      .encode(`data: ${JSON.stringify({ id: 'x', object: 'chat.completion.chunk', model, choices: [{ index: 0, delta: { content: text }, finish_reason: null }] })}\n\n`);
+    const h6 = await streamOnce([entry('groq', H6, 0), entry('groq', S6, 1), entry('groq', R6, 2)], {
+      [H6]: abortable,
+      [S6]: (c) => {
+        c.enqueue(part(S6, 'from the standby'));
+        setTimeout(() => { try { c.error(new TypeError('terminated')); } catch { /* closed */ } }, 150);
+      },
+      [R6]: (c) => answer(c, R6, 'the rescue'),
+    }, { hedgeAfterMs: 150 });
+    ok('40e. an adopted standby that dies mid-reply fails over to the next candidate',
+      !h6.error && h6.finish === 'stop' && h6.text.includes('from the standby') && h6.text.includes('the rescue'),
+      JSON.stringify({ error: h6.error instanceof Error ? h6.error.message : String(h6.error), text: h6.text, finish: h6.finish }));
+    ok('40f. each of the three candidates was dialled exactly once', h6.dialed.join(',') === `${H6},${S6},${R6}`, h6.dialed.join(','));
   }
 
   console.log('— a reply whose socket is torn down mid-stream (found by the 2026-11-25 live probe, never by a stub) —');

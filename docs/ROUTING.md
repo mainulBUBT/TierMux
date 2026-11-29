@@ -92,16 +92,16 @@ diag channel also logs per-candidate first-chunk times (`rp.ttft`), per-candidat
 times (`rp.candidate`) and per-step wall-clock with its model-vs-tool split (`engine.step`) —
 read-only observability; selection stays un-learned by design.
 
-**Delayed hedging is opt-in** (2026-11-24): `tiermux.agent.hedgeAfterMs`, default 0 = off.
-A slow START is the one wait serial failover cannot hide — the head is silent and the next
-candidate is not even dialled until a 30–60 s gate cuts it. With hedging on, a candidate that
-has produced nothing `hedgeAfterMs` after its request opened starts the NEXT candidate as a
-standby; whichever produces content first serves the step. The loser is aborted before it has
-shown anything (no seam, no duplicate), the standby's already-received chunks are adopted by the
-normal loop (it is never dialled twice), the silent head takes a cooldown and the swap is reported
-as a failover. It costs one extra request on exactly the steps where the head was that slow,
-which is why it is off by default (6 000–10 000 is the intended range); a pinned model never
-hedges. Test: `test:e2e:router-sticky` 34–40.
+**Delayed hedging is ON by default** (2026-12-08): `tiermux.agent.hedgeAfterMs`, default 8 000,
+`0` turns it off. A slow START is the one wait serial failover cannot hide — the head is silent and
+the next candidate is not even dialled until a 30–60 s gate cuts it. With hedging on, a candidate
+that has produced nothing `hedgeAfterMs` after its request opened starts the NEXT candidate as a
+standby; whichever produces content first serves the step. The loser is aborted before it has shown
+anything (no seam, no duplicate), the standby's already-received chunks are adopted by the normal
+loop (it is never dialled twice), the silent head takes a cooldown and the swap is reported as a
+failover. It costs one extra request on exactly the steps where the head was that slow. Exempt: a
+pinned model, and a custom/local head — a cold local load is not a stall. Test:
+`test:e2e:router-sticky` 34–40b.
 
 **A cut stream is reported as cut.** ai ≥ 7.0.149 has the `interrupted` finish reason for a
 stream that ended without its completion signal. `readSseStream` returns whether the provider's
