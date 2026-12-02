@@ -28,6 +28,9 @@ import { handleToolStatus } from './handlers/toolStatus';
   // we switch to it. This is what keeps several agents running at once without their threads
   // bleeding together in this single webview.
   let viewedSessionId = null;
+  // True inside a pop-out window (host injects window.__TIERMUX_POPOUT__): the detach button
+  // hides there — you can't detach a detached window; attach happens from the sidebar.
+  const IS_POPOUT = !!(window as unknown as { __TIERMUX_POPOUT__?: boolean }).__TIERMUX_POPOUT__;
   /** True once assistantStart has fired for the current turn — see the 'busy' handler. */
   let streaming = false;
   /** Waiting-for-the-provider spinner on the submit button (AI Elements' `submitted` state). */
@@ -1819,7 +1822,10 @@ import { handleToolStatus } from './handlers/toolStatus';
       card.innerHTML = `<span class="agent-dots"><span></span><span></span><span></span></span>
         <div class="detach-card-main"><div class="detach-card-title"></div><div class="detach-card-sub"></div></div>
         <button type="button" class="detach-reattach"></button>`;
-      card.querySelector('.detach-reattach').addEventListener('click', () => setPaneDetached(p, false));
+      card.querySelector('.detach-reattach').addEventListener('click', () => {
+        send({ type: 'closePopOut' }); // attach = the pop-out window goes away too
+        setPaneDetached(p, false);
+      });
       detachCards.set(p.id, card);
     }
     // A transcript rebuild (revert-to-here) wipes pane children — re-attach the card.
@@ -1870,7 +1876,9 @@ import { handleToolStatus } from './handlers/toolStatus';
     const btn = $('#btn-detach');
     if (!btn) return;
     const p = viewedSessionId ? panes.get(viewedSessionId) : null;
-    btn.classList.toggle('hidden', !(p && p.busy && !p.detached));
+    // Toggle: shown while the viewed turn runs (detach) OR while its pane is collapsed
+    // (attach). Hidden inside pop-outs — they ARE the detached view.
+    btn.classList.toggle('hidden', IS_POPOUT || !(p && (p.busy || p.detached)));
   }
 
   // ---------- /tasks popover: the viewed session's background tasks, host-fed ----------
@@ -1994,11 +2002,17 @@ import { handleToolStatus } from './handlers/toolStatus';
   $('#btn-attach').addEventListener('click', () => send({ type: 'attachFromWorkspace' }));
   $('#btn-announcements').addEventListener('click', () => toggleAnnouncements());
   $('#btn-detach').addEventListener('click', () => {
-    // Detach = move the live view into its own window, then collapse this pane to the
-    // background-work card. The pop-out is a mirrored clone — same session, same run.
-    send({ type: 'popOut' });
     const p = viewedSessionId ? panes.get(viewedSessionId) : null;
-    if (p) setPaneDetached(p, true);
+    if (!p) return;
+    if (p.detached) {
+      // Attach: close the pop-out window and restore the inline transcript.
+      send({ type: 'closePopOut' });
+      setPaneDetached(p, false);
+    } else {
+      // Detach: move the live view into its own independent window, then collapse to card.
+      send({ type: 'popOut', sessionId: viewedSessionId });
+      setPaneDetached(p, true);
+    }
   });
   $('#btn-tasks').addEventListener('click', (e) => { e.stopPropagation(); setTasksPop(!tasksPopOpen); });
   document.addEventListener('click', (e) => {

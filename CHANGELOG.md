@@ -14,14 +14,16 @@ All notable changes to TierMux are documented here. The format is loosely
   finish notifications and session-switch toasts already cover the away case. On turn end
   the card flips to "Finished — View result". Per-pane, so each session remembers its own
   detach state across tab switches.
-- **Detach now opens a real pop-out window.** The detach button sends `popOut`: the host
-  creates a `WebviewPanel` running the same webview bundle — a mirrored clone of the
-  sidebar (same `viewedSessionId`, same live run, sessions stay in sync across both
-  views). `post()` broadcasts to all views; only `switchSession` is targeted so the
-  other view's transcript/scroll is never rebuilt. The pane still collapses to the
-  background-work card, and re-clicking detach reveals the existing window instead of
-  spawning duplicates. Panel titles track the session name; `retainContextWhenHidden`
-  keeps the run alive while the tab is hidden.
+- **Detach opens a fully independent pop-out window — and toggles back.** The detach
+  button sends `popOut`: the host creates a `WebviewPanel` running the same webview
+  bundle as a SECOND, independent view — it opens on the detached session but can
+  browse and drive any session without moving the sidebar (per-view session tracking
+  via an async-local dispatch context; `switchSession`/`newChat` replies are targeted
+  per view while all state broadcasts). Clicking detach again — or the card's
+  Reattach/View result — sends `closePopOut`, closing the window and restoring the
+  inline transcript. Toasts and approval notices respect "viewed in ANY window";
+  deleting a session re-homes every view watching it; panel titles track each view's
+  own session. `retainContextWhenHidden` keeps runs alive while the tab is hidden.
 - **/tasks popover: the session's background tasks, one click away.** A new toolbar button
   (server icon + running-count badge) opens a popover listing this session's
   `runCommand {"background":true}` tasks — command, status, age — with a Stop button per

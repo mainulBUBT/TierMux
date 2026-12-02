@@ -1,5 +1,6 @@
 import * as vscode from 'vscode';
 import * as fs from 'fs';
+import { AsyncLocalStorage } from 'async_hooks';
 import type { AskQuestion, AskResult, PlanDecision, ChatContent, ChatContentBlock, ChatMessage, Platform, TodoItem, CustomEndpoint, ReasoningEffort, PlanRunState } from './shared/types';
 import type { SecretStore } from './config/secrets';
 import type { SettingsStore } from './config/settingsStore';
@@ -506,6 +507,16 @@ function turnModelLabel(pinnedModel: string | undefined, reportedModel: string |
 /** If the response ends with a question or an invitation for input ("?", "Let me know which",
  *  "Which one would you prefer"), extract the last paragraph as the prompt text. */
 
+/** A pop-out window's state: its webview panel, boot readiness, pre-ready message queue,
+ *  and — unlike the mirrored first cut — the session IT is viewing (independent of the
+ *  sidebar's viewedSessionId). */
+interface PanelEntry {
+  panel: vscode.WebviewPanel;
+  ready: boolean;
+  queue: OutMessage[];
+  sessionId: string;
+}
+
 export class ChatViewProvider implements vscode.WebviewViewProvider {
   public static readonly viewType = 'tiermux.chat';
   private view?: vscode.WebviewView;
@@ -516,11 +527,18 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   private statusOf = new Map<string, SessionStatus>();
   private ready = false;
   private outQueue: OutMessage[] = [];
-  /** Pop-out windows (the detach button): full clones of the sidebar webview — same
-   *  viewedSessionId, same live run. `post()` broadcasts to all of them; only
-   *  `switchSession` is targeted, because it rebuilds the transcript view. */
-  private panels = new Map<string, { panel: vscode.WebviewPanel; ready: boolean; queue: OutMessage[] }>();
+  /** Pop-out windows (the detach button): INDEPENDENT clones of the sidebar webview — each
+   *  tracks its own viewed session, so detaching session A leaves the sidebar free on B.
+   *  `post()` broadcasts state to all views (the webview routes by sessionId); only
+   *  `switchSession` is targeted, because it rebuilds that view's transcript. */
+  private panels = new Map<string, PanelEntry>();
   private panelSeq = 0;
+  /** Per-dispatch view context: which session the SENDING webview is looking at. Every
+   *  `current()`/`viewedSessionId` read inside a message handler resolves through this, so a
+   *  pop-out's sendMessage acts on ITS session, not the sidebar's — with zero changes to the
+   *  ~50 existing call sites. Outside dispatch (run callbacks, toasts) the store is empty and
+   *  reads fall back to the sidebar's viewedSessionId. */
+  private viewAls = new AsyncLocalStorage<{ sessionId: string }>();
   private mcpRegistry?: McpRegistryItem[];
   private mcpStartRequested = false;
   /** Concurrency cap state: sessions with a live agent run + the FIFO of waiting starts. */
@@ -641,9 +659,23 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     };
   }
 
+  /** The session the CURRENT message sender is viewing — the ALS store inside a dispatch,
+   *  the sidebar's viewedSessionId everywhere else (run callbacks, toasts, timers). */
+  private viewedId(): string {
+    return this.viewAls.getStore()?.sessionId ?? this.viewedSessionId;
+  }
+
+  /** True when ANY view (sidebar or a pop-out) is looking at this session — the right gate
+   *  for "don't toast me about a session I'm watching". */
+  private viewedAnywhere(sessionId: string): boolean {
+    if (sessionId === this.viewedSessionId) return true;
+    for (const e of this.panels.values()) if (e.sessionId === sessionId) return true;
+    return false;
+  }
+
   /** The session currently displayed in the webview. User-action entry points operate on it. */
   private current(): Session {
-    const s = this.sessions.get(this.viewedSessionId);
+    const s = this.sessions.get(this.viewedId());
     if (s) return s;
 
     return this.createSession();
@@ -661,7 +693,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   private updateViewTitle(): void {
     if (this.view) this.view.title = PRODUCT_NAME;
 
-    const s = this.sessions.get(this.viewedSessionId);
+    const s = this.sessions.get(this.viewedId());
     if (s) this.post({ type: 'sessionTitle', sessionId: s.id, title: s.title?.trim() || ChatViewProvider.UNTITLED_SESSION });
   }
 
@@ -679,7 +711,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         planRun: s.planRun,
       });
     }
-    if (sessionId === this.viewedSessionId) void this.deps.workspaceState.update(CURRENT_KEY, sessionId);
+    if (sessionId === this.viewedId()) void this.deps.workspaceState.update(CURRENT_KEY, sessionId);
     this.updateViewTitle();
     this.postSessionList();
   }
@@ -786,9 +818,11 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       if (e.ready) void e.panel.webview.postMessage(msg);
       else e.queue.push(msg);
     }
-    // Keep pop-out titles on the viewed session's name (they're full clones).
-    if (msg.type === 'sessionTitle' && msg.sessionId === this.viewedSessionId) {
-      for (const e of this.panels.values()) e.panel.title = `TierMux — ${msg.title}`;
+    // Each pop-out's title tracks ITS OWN viewed session (independent views).
+    if (msg.type === 'sessionTitle') {
+      for (const e of this.panels.values()) {
+        if (e.sessionId === msg.sessionId) e.panel.title = `TierMux — ${msg.title}`;
+      }
     }
   }
 
@@ -802,7 +836,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
    *  so it re-renders if the user switches away and back while it's still pending. */
   private postCard(s: Session, msg: OutMessage): void {
     s.cards.push(msg);
-    if (this.viewedSessionId === s.id) this.post(msg);
+    // Broadcast, not viewed-gated: every view keeps per-session pane state, so whichever
+    // window is watching this session renders the card live; the rest cache it for switch.
+    this.post(msg);
   }
 
   /** Drop cached cards matching a predicate (e.g. once an approval is resolved). */
@@ -865,7 +901,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 
   /** One background-approval notification per run, plus flipping the tab to "needs approval". */
   private maybeNotifyApproval(sessionId: string, requestId: string, s: Session): void {
-    if (sessionId === this.viewedSessionId) return;
+    if (this.viewedAnywhere(sessionId)) return;
     const key = `${sessionId}:${requestId}`;
     if (this.approvalNotified.has(key)) return;
     this.approvalNotified.add(key);
@@ -878,7 +914,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   /** A session the user is not looking at finished its run — say so once, like the approval
    *  notice. Not while queued messages remain: the session is about to run again. */
   private notifyFinishedInBackground(s: Session): void {
-    if (s.id === this.viewedSessionId || s.queuedSends?.length) return;
+    if (this.viewedAnywhere(s.id) || s.queuedSends?.length) return;
     const name = s.title?.trim() || 'A session';
     void vscode.window.showInformationMessage(`${name} finished.`, 'Switch to it')
       .then((choice) => { if (choice === 'Switch to it') this.openSession(s.id); });
@@ -988,20 +1024,25 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       && s.pendingAskUser.size === 0;
   }
 
-  newChat(): void {
+  /** `src` = the pop-out entry whose webview sent this, undefined = the sidebar. Each view
+   *  tracks its own viewed session; only the sender's view switches. */
+  newChat(src?: PanelEntry): void {
     // An untouched session IS the new chat: re-viewing it instead of creating another one
     // stops the + / New chat path from stacking an empty session per click.
     const cur = this.current();
     if (ChatViewProvider.isEmptySession(cur)) {
-      this.post({ type: 'switchSession', sessionId: cur.id, messages: [] });
+      this.postToView(src, { type: 'switchSession', sessionId: cur.id, messages: [] });
       this.post({ type: 'busy', sessionId: cur.id, busy: false });
       void this.sendConfig();
       return;
     }
 
     const s = this.createSession();
-    this.viewedSessionId = s.id;
-    void this.deps.workspaceState.update(CURRENT_KEY, s.id);
+    if (src) src.sessionId = s.id;
+    else {
+      this.viewedSessionId = s.id;
+      void this.deps.workspaceState.update(CURRENT_KEY, s.id);
+    }
     // A real new session orphans every OTHER still-empty one — drop them so the in-memory
     // list never accumulates one empty chat per historic + press (empty sessions were never
     // persisted, so this loses nothing).
@@ -1012,10 +1053,18 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       }
     }
     this.postSessionList();
-    this.post({ type: 'switchSession', sessionId: s.id, messages: [] });
+    this.postToView(src, { type: 'switchSession', sessionId: s.id, messages: [] });
     this.post({ type: 'busy', sessionId: s.id, busy: false }); // reset the composer if a run was in flight
     void this.sendConfig();
-    this.updateViewTitle();
+    if (!src) this.updateViewTitle();
+  }
+
+  /** Post to exactly one view — the sidebar's webview when `src` is undefined, else the
+   *  pop-out's. Used for switchSession/newChat replies that must not rebuild the OTHER
+   *  view's transcript. */
+  private postToView(src: PanelEntry | undefined, msg: OutMessage): void {
+    const wv = src ? src.panel.webview : this.view?.webview;
+    if (wv) this.postTo(wv, msg);
   }
 
   /** Re-push config to the webview (e.g. after an external settings change). */
@@ -1051,7 +1100,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   /** Browse past chats and reopen one (native QuickPick). */
   async showHistory(): Promise<void> {
     await vscode.commands.executeCommand('tiermux.chat.focus');
-    this.persist(this.viewedSessionId);
+    this.persist(this.viewedId());
     this.postSessionList();
     this.post({ type: 'toggleHistory' });
   }
@@ -1079,21 +1128,27 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     this.persist(s.id); // saves + pushes the new title to chrome and webview header
   }
 
-  /** Switch the viewed session. Does NOT cancel the session we're leaving — its run keeps going. */
-  openSession(id: string): void {
-    if (id === this.viewedSessionId) return;
+  /** Switch the viewed session FOR ONE VIEW (`src` undefined = sidebar). Does NOT cancel
+   *  the session we're leaving — its run keeps going. Other views keep their own session. */
+  openSession(id: string, src?: PanelEntry): void {
     const s = this.sessions.get(id);
     if (!s) return;
-    this.viewedSessionId = id;
-    void this.deps.workspaceState.update(CURRENT_KEY, id);
+    if (src) {
+      if (id === src.sessionId) return;
+      src.sessionId = id;
+    } else {
+      if (id === this.viewedSessionId) return;
+      this.viewedSessionId = id;
+      void this.deps.workspaceState.update(CURRENT_KEY, id);
+    }
     this.postSessionList();
-    this.post({ type: 'switchSession', sessionId: id, messages: s.transcript });
+    this.postToView(src, { type: 'switchSession', sessionId: id, messages: s.transcript });
     this.post({ type: 'busy', sessionId: id, busy: !!s.activeRequestId });
 
     this.postLiveRunState(s);
     this.postCheckpoints(s);
     void this.sendConfig();
-    this.updateViewTitle();
+    if (!src) this.updateViewTitle();
   }
 
   /** Re-send the viewed session's live UI state (a running turn's start/step/todos, pending
@@ -1112,7 +1167,6 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
    *  clears every session's checkpoints, so this is a no-op then). Confirms first; a decline
    *  re-posts the session list because the webview already removed the row. */
   private async deleteSession(id: string): Promise<void> {
-    const wasViewed = id === this.viewedSessionId;
     const s = this.sessions.get(id);
     if (s) {
       const cps = s.checkpoints.list();
@@ -1135,15 +1189,39 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     this.sessions.delete(id);
     this.statusOf.delete(id);
     this.store.remove(id);
-    if (wasViewed) {
-      const next = this.store.ids()[0];
-      if (next && this.sessions.has(next)) this.openSession(next);
-      else this.newChat();
+    // EVERY view watching the deleted session must move — the sidebar and any pop-outs.
+    const watchers: Array<PanelEntry | undefined> = [];
+    if (this.viewedSessionId === id) watchers.push(undefined);
+    for (const e of this.panels.values()) if (e.sessionId === id) watchers.push(e);
+    if (watchers.length) {
+      const nextId = this.store.ids().find((x) => this.sessions.has(x));
+      if (nextId) for (const w of watchers) this.openSession(nextId, w);
+      else {
+        // No sessions left: create one and point every watcher at it (newChat's GC already
+        // ran implicitly — nothing else is empty-and-orphaned worth a second pass).
+        const s = this.createSession();
+        for (const w of watchers) {
+          if (w) w.sessionId = s.id; else { this.viewedSessionId = s.id; void this.deps.workspaceState.update(CURRENT_KEY, s.id); }
+          this.postToView(w, { type: 'switchSession', sessionId: s.id, messages: [] });
+          this.post({ type: 'busy', sessionId: s.id, busy: false });
+        }
+        this.postSessionList();
+        void this.sendConfig();
+        if (watchers.includes(undefined)) this.updateViewTitle();
+      }
     }
     this.postSessionList();
   }
 
-  private async onMessage(m: InMessage, popout?: { panel: vscode.WebviewPanel; ready: boolean; queue: OutMessage[] }): Promise<void> {
+  private async onMessage(m: InMessage, popout?: PanelEntry): Promise<void> {
+    // Snapshot the SENDER's viewed session for this whole dispatch: every current()/
+    // viewedId() read below resolves to the view that sent the message, so a pop-out's
+    // actions land on its own session. Interleaved dispatches each keep their snapshot.
+    const sessionId = popout ? popout.sessionId : this.viewedSessionId;
+    return this.viewAls.run({ sessionId }, () => this.dispatch(m, popout));
+  }
+
+  private async dispatch(m: InMessage, popout?: PanelEntry): Promise<void> {
     switch (m.type) {
       case 'ready': {
         if (popout) {
@@ -1180,7 +1258,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         break;
       }
       case 'switchSession':
-        this.openSession(m.sessionId);
+        this.openSession(m.sessionId, popout);
         break;
       case 'requestConfig':
         await this.sendConfig();
@@ -1193,7 +1271,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         this.postBackgroundTasks(this.current().id);
         break;
       case 'popOut': {
-        // One pop-out at a time — it's a mirrored clone, so a second adds nothing but tab spam.
+        // One pop-out at a time — reveal it if open. It opens on the SENDER's viewed session
+        // (the detach button only shows for the viewed+running pane, so that's the busy one).
         const existing = this.panels.values().next().value;
         if (existing) { existing.panel.reveal(); break; }
         const panel = vscode.window.createWebviewPanel(
@@ -1206,14 +1285,15 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
             retainContextWhenHidden: true, // the run keeps going while the tab is hidden
           },
         );
-        const entry = { panel, ready: false, queue: [] as OutMessage[] };
+        const wanted = m.sessionId && this.sessions.has(m.sessionId) ? m.sessionId : this.viewedId();
+        const entry: PanelEntry = { panel, ready: false, queue: [], sessionId: wanted };
         const id = `popout-${++this.panelSeq}`;
         this.panels.set(id, entry);
-        panel.webview.html = this.getHtml(panel.webview);
+        panel.webview.html = this.getHtml(panel.webview, true);
         panel.webview.onDidReceiveMessage((mm: InMessage) => {
           this.onMessage(mm, entry).catch((e) => {
             console.error('[tiermux] pop-out onMessage failed', mm.type, e);
-            const s = this.current();
+            const s = this.sessions.get(entry.sessionId) ?? this.current();
             this.post({ type: 'busy', sessionId: s.id, busy: false });
             this.post({ type: 'error', sessionId: s.id, message: e instanceof Error ? e.message : String(e) });
           });
@@ -1221,6 +1301,11 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         panel.onDidDispose(() => { this.panels.delete(id); });
         break;
       }
+      case 'closePopOut':
+        // Attach: the detached window goes away; the sidebar pane un-collapses webview-side.
+        for (const e of this.panels.values()) e.panel.dispose();
+        this.panels.clear();
+        break;
       case 'getAnnouncements':
         void this.fetchAnnouncements();
         break;
@@ -1288,7 +1373,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         await this.handleResume(m);
         break;
       case 'askUserResponse': {
-        const s = this.sessions.get(m.sessionId ?? this.viewedSessionId);
+        const s = this.sessions.get(m.sessionId ?? this.viewedId());
         const resolve = s?.pendingAskUser.get(m.callId);
         if (s && resolve) {
           s.pendingAskUser.delete(m.callId);
@@ -1307,10 +1392,10 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         if (m.sessionId) await this.deleteSession(m.sessionId);
         break;
       case 'cancel':
-        this.stopRun(m.sessionId ?? this.viewedSessionId);
+        this.stopRun(m.sessionId ?? this.viewedId());
         break;
       case 'editApprovalResponse': {
-        const s = this.sessions.get(m.sessionId ?? this.viewedSessionId);
+        const s = this.sessions.get(m.sessionId ?? this.viewedId());
         const resolve = s?.pendingApprovals.get(m.id);
         if (s && resolve) {
           s.pendingApprovals.delete(m.id);
@@ -1322,7 +1407,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         break;
       }
       case 'permissionAskResponse': {
-        const s = this.sessions.get(m.sessionId ?? this.viewedSessionId);
+        const s = this.sessions.get(m.sessionId ?? this.viewedId());
         if (s) this.settlePermission(s, m.id, m.response);
         break;
       }
@@ -1519,7 +1604,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 
         this.post({ type: 'usageTotals', totals: this.currentUsageTotals(this.current()) });
         void this.sendConfig();
-        this.post({ type: 'notice', sessionId: this.viewedSessionId, text: 'Usage data cleared.', icon: 'trash' });
+        this.post({ type: 'notice', sessionId: this.viewedId(), text: 'Usage data cleared.', icon: 'trash' });
         break;
       }
       case 'restoreCheckpoint':
@@ -1564,7 +1649,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         if (m.enabled) this.releaseAutoApprovableAsks();
         break;
       case 'newChat':
-        this.newChat();
+        this.newChat(popout);
         break;
 
       case 'addCustomEndpoint': {
@@ -1762,14 +1847,14 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     for (const uri of picked) {
       try {
         if (!isSupportedAttachmentPath(uri.fsPath)) {
-          this.post({ type: 'notice', sessionId: this.viewedSessionId, text: `Skipped ${vscode.workspace.asRelativePath(uri)} — unsupported file type. Attach images, PDFs, or documents.` });
+          this.post({ type: 'notice', sessionId: this.viewedId(), text: `Skipped ${vscode.workspace.asRelativePath(uri)} — unsupported file type. Attach images, PDFs, or documents.` });
           continue;
         }
         const attachment = await buildAttachmentFromUri(uri, 'pick');
         this.post({ type: 'attachmentAdded', attachment });
         this.warnIfPdfTextExtractionFailed(attachment);
       } catch (e) {
-        this.post({ type: 'error', sessionId: this.viewedSessionId, message: `Could not read ${uri.fsPath}: ${e instanceof Error ? e.message : e}` });
+        this.post({ type: 'error', sessionId: this.viewedId(), message: `Could not read ${uri.fsPath}: ${e instanceof Error ? e.message : e}` });
       }
     }
   }
@@ -1785,7 +1870,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       if (!why || why.startsWith('getText returned no text')) return;
       this.post({
         type: 'notice',
-        sessionId: this.viewedSessionId,
+        sessionId: this.viewedId(),
         text: `Couldn't read text from "${attachment.name}" — the PDF reader failed (${why.slice(0, 300)}). Falling back to sending the pages as images.`,
       });
     }
@@ -1814,7 +1899,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   private async attachFromDataUrl(m: Extract<InMessage, { type: 'attachFromDataUrl' }>): Promise<void> {
     if (!m || !m.dataUrl || !m.name) return;
     const dataMatch = /^data:([^;,]+)?(;base64)?,(.*)$/s.exec(m.dataUrl);
-    if (!dataMatch) { this.post({ type: 'error', sessionId: this.viewedSessionId, message: 'Invalid file data.' }); return; }
+    if (!dataMatch) { this.post({ type: 'error', sessionId: this.viewedId(), message: 'Invalid file data.' }); return; }
     const isBase64 = Boolean(dataMatch[2]);
     const payload = dataMatch[3] ?? '';
     const bytes = isBase64 ? Buffer.from(payload, 'base64') : Buffer.from(decodeURIComponent(payload), 'utf-8');
@@ -1823,7 +1908,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     try {
       if (kind === 'image') {
         if (bytes.byteLength > IMAGE_BYTE_LIMIT) {
-          this.post({ type: 'error', sessionId: this.viewedSessionId, message: `Image is too large (${(bytes.byteLength / 1024 / 1024).toFixed(1)} MB; max ${IMAGE_BYTE_LIMIT / 1024 / 1024} MB).` });
+          this.post({ type: 'error', sessionId: this.viewedId(), message: `Image is too large (${(bytes.byteLength / 1024 / 1024).toFixed(1)} MB; max ${IMAGE_BYTE_LIMIT / 1024 / 1024} MB).` });
           return;
         }
         const attachment: Attachment = {
@@ -1840,7 +1925,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       }
 
       const folder = vscode.workspace.workspaceFolders?.[0];
-      if (!folder) { this.post({ type: 'error', sessionId: this.viewedSessionId, message: 'Open a folder first — non-image attachments need a workspace to land in.' }); return; }
+      if (!folder) { this.post({ type: 'error', sessionId: this.viewedId(), message: 'Open a folder first — non-image attachments need a workspace to land in.' }); return; }
       const dir = vscode.Uri.joinPath(folder.uri, '.tiermux', 'attach');
       await vscode.workspace.fs.createDirectory(dir);
       const fileUri = vscode.Uri.joinPath(dir, m.name.replace(/^.*[\\/]/, '') || 'attachment');
@@ -1849,7 +1934,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       this.post({ type: 'attachmentAdded', attachment });
       this.warnIfPdfTextExtractionFailed(attachment);
     } catch (e) {
-      this.post({ type: 'error', sessionId: this.viewedSessionId, message: `Could not attach ${m.name}: ${e instanceof Error ? e.message : e}` });
+      this.post({ type: 'error', sessionId: this.viewedId(), message: `Could not attach ${m.name}: ${e instanceof Error ? e.message : e}` });
     }
   }
 
@@ -2616,7 +2701,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     for (const s of this.sessions.values()) {
       s.checkpoints.clear();
       this.persist(s.id);
-      if (s.id === this.viewedSessionId) await this.postCheckpoints(s);
+      if (s.id === this.viewedId()) await this.postCheckpoints(s);
     }
   }
 
@@ -2760,9 +2845,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       await vscode.workspace.fs.writeFile(uri, new TextEncoder().encode(body));
       // Pass the URI directly on the notice (not looked up via s.pendingPlanFile at click
       // time) so the click still works after approval clears pendingPlanFile.
-      this.post({ type: 'notice', sessionId: this.viewedSessionId, text: `Plan saved to ${vscode.workspace.asRelativePath(uri)}`, icon: 'save', action: { kind: 'openPlanFile', uri: uri.toString() } });
+      this.post({ type: 'notice', sessionId: this.viewedId(), text: `Plan saved to ${vscode.workspace.asRelativePath(uri)}`, icon: 'save', action: { kind: 'openPlanFile', uri: uri.toString() } });
     } catch (e) {
-      this.post({ type: 'notice', sessionId: this.viewedSessionId, text: `Could not save plan file: ${e instanceof Error ? e.message : String(e)}` });
+      this.post({ type: 'notice', sessionId: this.viewedId(), text: `Could not save plan file: ${e instanceof Error ? e.message : String(e)}` });
     }
   }
 
@@ -3825,7 +3910,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     this.commitTitle(s, decision.title ?? deriveTitleFrom(messageText));
   }
 
-   private getHtml(webview: vscode.Webview): string {
+   private getHtml(webview: vscode.Webview, popout = false): string {
     const nonce = getNonce();
     // Chromium's on-disk cache survives Extension Development Host restarts and can serve stale
     // bytes for an unchanged asWebviewUri() URL; the file's mtime as a query string busts it.
@@ -3857,6 +3942,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   <meta charset="UTF-8" />
   <meta http-equiv="Content-Security-Policy" content="${csp}" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <script nonce="${nonce}">window.__TIERMUX_POPOUT__ = ${popout ? 'true' : 'false'};</script>
   <link href="${uri('vendor/highlight.css')}" rel="stylesheet" nonce="${nonce}" />
   <link href="${uri('vendor/diff2html.min.css')}" rel="stylesheet" nonce="${nonce}" />
   <link href="${uri('styles/fonts.css')}" rel="stylesheet" nonce="${nonce}" />

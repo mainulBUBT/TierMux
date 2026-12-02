@@ -271,9 +271,11 @@ export type InMessage =
   | { type: 'listBackgroundTasks' }
   /** The /tasks popover kills one task; the host re-posts the refreshed list. */
   | { type: 'stopBackgroundTask'; taskId: string }
-  /** Detach: open the chat in a separate editor-area window (a mirrored WebviewPanel —
-   *  same session, same live run; session switches stay in sync across both views). */
-  | { type: 'popOut' }
+  /** Detach: open the chat in a separate editor-area window — an INDEPENDENT view with its
+   *  own session tracking (switching sessions in one window never moves the other). */
+  | { type: 'popOut'; sessionId?: string }
+  /** Attach: close the pop-out window; the sidebar pane un-collapses webview-side. */
+  | { type: 'closePopOut' }
   /** Mark announcements seen (clears the unseen dot). `ids` marks just those items — sent
    *  when a tip card is actually expanded, so the dot survives merely opening the page.
    *  Omitting `ids` marks everything ("Mark all read"). */
