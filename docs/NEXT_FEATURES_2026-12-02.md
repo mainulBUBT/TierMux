@@ -105,6 +105,46 @@ Deferred from the original sketch: a status-bar count and tree view — revisit 
 proves too buried. Kill goes through `registry.stop()` → `killTree`, the same path
 `taskOutput {action:"stop"}` uses.
 
+## Feature 4 — independent review gate (L3) — ✅ IMPLEMENTED 2026-12-02
+
+Research basis: arXiv 2610.34577, *"Rethinking Verification in Agent Harnesses"* (17
+designs × 7 frontier models, SWE-bench + Terminal-Bench). Verification has four layers —
+L0 prompt instruction, L1 mid-turn reminder, L2 completion gate, L3 independent review.
+L3 gave the best accuracy-per-cost (+3.9–6.6pp SWE-bench Verified, +5.9–9.5pp
+Terminal-Bench, at ~1.0–1.04× baseline cost): a fresh-context critic catches what the
+doing agent cannot see in itself. The failure taxonomy it targets — insufficient
+validation (12.8%) and wrong/incomplete fixes (32.9%) — is exactly what a verify/lint
+exit code cannot see: those prove the project still works, not that the change is right.
+The same study found agent-written tests *hurt* (ExecCritic, −3.9pp) — rejected.
+
+TierMux already had L0 (`system.ts` verify instruction) and a strong L2 (verify gate +
+lint gate + todo audit). The built-in `review` agent existed but only fired when the
+model chose `delegateTask`. Shipped: the host now runs it as a gate.
+
+**Shipped shape** (same bounded contract as the audit gate): agent mode only, turns that
+changed ≥2 files (`REVIEW_MIN_FILES` — a one-file edit is usually small enough for the
+mechanical gates), skipped on abort/stuck/dismissed/provider-cut. The turn's changed-file
+list goes to the `review` sub-agent with a verdict contract (`VERDICT: CLEAN|FINDINGS`);
+FINDINGS triggers ONE fix pass (TRY FIRST shape, report capped at 6k chars) — the review
+is not re-run. Best-effort: a dead reviewer returns an error string, no verdict, gate
+skipped, turn unaffected. Runs BEFORE the lint gate so review-fix edits are linted too —
+the lint verdict always describes the final state.
+
+- Opt-out: `tiermux.agent.reviewGate` (default on); `AgentOpts.reviewGate`.
+- Outcome: `AgentResult.reviewOutcome` ('clean'|'findings') + `workReport.reviewOutcome`,
+  persisted for the record; the ResultCard stays silent (same philosophy as the other
+  gates — findings are the agent's closing sentence).
+- Cost bound: one read-only sub-agent call per qualifying turn, step-capped by the agent
+  definition; the fix pass is a single `runPass`.
+
+**Also checked, already covered:** test-command auto-detect — `verifyCommand.ts` already
+detects per-stack test suites (`npm test`, `php artisan test`, `pytest`, `cargo test`, …)
+with test > check > build strength ranking and `scopeToChangedTests`; `runVerifyCommand`
+feeds it post-edit. No work needed.
+
+**Verify:** foundation scenario 32 (8 assertions — findings→fix pass, clean→no pass,
+gate off, single-file skip, dead-reviewer survival).
+
 ## Explicitly NOT planned
 
 - **Write-capable / parallel subagents** — free-lane rate limits punish parallel calls

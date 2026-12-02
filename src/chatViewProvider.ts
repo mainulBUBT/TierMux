@@ -3127,6 +3127,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       lintFixRounds: vscode.workspace.getConfiguration('tiermux.agent').get<number>('lintFixRounds', 1),
       hooksApproved: this.hooksConsent().approved,
       auditTodos: vscode.workspace.getConfiguration('tiermux.agent').get<boolean>('auditTodos', true),
+      reviewGate: vscode.workspace.getConfiguration('tiermux.agent').get<boolean>('reviewGate', true),
       ...callbacks,
     };
   }

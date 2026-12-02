@@ -282,6 +282,13 @@ const DEFAULT_VERIFY_FIX_ROUNDS = 1;
  *  often stylistic, so the default stays at one round. `tiermux.agent.lintFixRounds` overrides. */
 const DEFAULT_LINT_FIX_ROUNDS = 1;
 
+/** Independent review gate (L3): on by default — `tiermux.agent.reviewGate` disables it.
+ *  Fires only on multi-file turns: a one-file edit is usually small enough that the
+ *  mechanical gates already cover it, and the critic's cost is justified where a diff
+ *  crosses file boundaries. */
+const DEFAULT_REVIEW_GATE = true;
+const REVIEW_MIN_FILES = 2;
+
 /** Identical failing tool call this many times IN A ROW ⇒ not progressing. Three, not two: one
  *  legitimate retry after a re-read is still a decision; a third identical failure is not. */
 const REPEAT_FAILURE_LIMIT = 3;
@@ -1251,11 +1258,69 @@ export async function runTurn(_router: unknown, opts: AgentOpts): Promise<AgentR
     }
   }
 
+  // ── REVIEW GATE (L3) — an independent read-only critic reads the diff after the mechanical
+  // gates pass. arXiv 2610.34577 ("Rethinking Verification in Agent Harnesses"): independent
+  // review is the best accuracy-per-cost verification layer (+3.9–6.6pp SWE-bench Verified at
+  // ~1.0× baseline cost), and the failure classes it targets — insufficient validation (12.8%)
+  // and wrong/incomplete fixes (32.9%) — are exactly what a verify/lint exit code cannot see:
+  // they prove the project still works, not that the change is right. Same bounded shape as
+  // the audit gate: agent mode, multi-file turns only, one read-only sub-agent, ONE fix pass,
+  // and it must never lose the turn. Runs BEFORE the lint gate so review-fix edits are linted
+  // too — the lint verdict then always describes the final state.
+  let reviewOutcome: AgentResult['reviewOutcome'];
+  const reviewFiles = changedFilesFrom(toChatMessages(outcome.responseMessages));
+  if ((opts.reviewGate ?? DEFAULT_REVIEW_GATE) && opts.mode === 'agent' && reviewFiles.length >= REVIEW_MIN_FILES
+    && !opts.abortSignal?.aborted && !stuckSignature && !askDismissed && !providerCut()) {
+    try {
+      const list = reviewFiles.map((f) => `- ${f.path} (${f.status})`).join('\n');
+      const review = await runSubagent({
+        task: `This turn changed these files:\n${list}\n\n`
+          + 'Review the changes for defects — start from the diff (git diff is read-only and allowed), then read enough '
+          + 'surrounding code to judge. Rank findings by severity and lead with them; for each give path:line, what is '
+          + 'wrong, and the concrete input or state that makes it go wrong. A finding you cannot make fail is a question, '
+          + 'not a finding. If you find nothing, say that plainly.\n\n'
+          + 'End your report with a line exactly of the form "VERDICT: CLEAN" or "VERDICT: FINDINGS".',
+        agent: 'review',
+        sessionId: opts.sessionId,
+        requestId: opts.requestId,
+        abortSignal: opts.abortSignal,
+      });
+      const report = review.summary;
+      const verdict = [...report.matchAll(/VERDICT:\s*(CLEAN|FINDINGS)/gi)].at(-1)?.[1]?.toUpperCase();
+      if (verdict === 'CLEAN') {
+        reviewOutcome = 'clean';
+        diagLog('engine.review', `${reviewFiles.length} changed file(s) → clean`);
+      } else if (verdict === 'FINDINGS') {
+        reviewOutcome = 'findings';
+        diagLog('engine.review', `${reviewFiles.length} changed file(s) → findings, one fix pass`);
+        if (!opts.abortSignal?.aborted) {
+          const beforeReview = outcome.text;
+          await runPass([
+            ...modelMessages,
+            ...outcome.responseMessages,
+            {
+              role: 'user',
+              content: 'A read-only review of your changes found defects. Fix them now, then stop — the review is not '
+                + 're-run. Do not revert unrelated work; if a finding is wrong, say why in one line and stop.\n\n'
+                + capMiddle(report, 6_000),
+            },
+          ]).consumeStream({ onError: passError('reviewFix') }).then(settleUnsettled, (e: unknown) => { settleUnsettled(); throw e; });
+          keepSummary(beforeReview);
+        }
+      } else {
+        diagLog('engine.review', `${reviewFiles.length} changed file(s) → no verdict, gate skipped`);
+      }
+    } catch {
+      // The review is best-effort: it must never lose the turn's real work.
+    }
+  }
+
   // ── LINT GATE — the same mechanical family as the verify gate (invariant 8): a linter's
   // exit code on the files THIS turn touched is the trigger, never answer quality; bounded
   // fix rounds; a linter that cannot run is "no signal", never a failure. Runs AFTER the audit
-  // gate so verify-fix and audit-fix edits are linted too — changedFilesFrom is recomputed on
-  // the accumulated transcript, which already holds every pass's tool calls.
+  // and review gates so verify-fix, audit-fix and review-fix edits are linted too —
+  // changedFilesFrom is recomputed on the accumulated transcript, which already holds every
+  // pass's tool calls.
   let lintOutcome: AgentResult['lintOutcome'];
   let lintCmd: string | undefined;
   let lintRounds = 0;
@@ -1318,6 +1383,7 @@ export async function runTurn(_router: unknown, opts: AgentOpts): Promise<AgentR
     fixRounds,
     ...(auditOutcome ? { auditOutcome } : {}),
     ...(lintOutcome ? { lintOutcome, ...(lintCmd ? { lintCmd } : {}), ...(lintRounds ? { lintRounds } : {}) } : {}),
+    ...(reviewOutcome ? { reviewOutcome } : {}),
     changedFiles: changedFiles.map((f) => ({
       path: f.path,
       status: (f.status === 'created' ? 'A' : f.status === 'deleted' ? 'D' : 'M') as 'A' | 'M' | 'D',
@@ -1357,6 +1423,7 @@ export async function runTurn(_router: unknown, opts: AgentOpts): Promise<AgentR
     ...(verifyOutcome ? { verifyOutcome } : {}),
     ...(auditOutcome ? { auditOutcome } : {}),
     ...(lintOutcome ? { lintOutcome } : {}),
+    ...(reviewOutcome ? { reviewOutcome } : {}),
     ...(workReport ? { workReport } : {}),
     ...(stopReason ? { stopReason, paused: true } : {}),
     ...(proposedPlan ? { plan: proposedPlan } : {}),

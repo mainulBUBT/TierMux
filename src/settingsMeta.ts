@@ -64,6 +64,8 @@ export const SETTINGS_META: SettingMeta[] = [
     desc: 'After a turn edits files, the project\'s verify command runs. If it fails, the failure output goes back to the agent for up to this many fix-and-recheck rounds before the turn reports failure — you are never asked to re-run it. 0 reports the failure without retrying.' },
   { key: 'agent.lintFixRounds', label: 'Lint fix rounds', type: 'number', min: 0, max: 5,
     desc: 'After a turn edits files, the project\'s linter runs on just those files. If it reports problems, they go back to the agent for up to this many fix-and-recheck rounds. 0 reports them without retrying.' },
+  { key: 'agent.reviewGate', label: 'Independent review gate', type: 'boolean',
+    desc: 'After a turn changes two or more files, a read-only review sub-agent reads the diff for defects and findings trigger one fix pass. Catches what verify/lint cannot — whether the change is right, not just whether the project still works. Costs about one extra sub-agent call per multi-file turn.' },
   { key: 'agent.autoCondense', label: 'Auto-compact context', type: 'boolean',
     desc: 'Automatically summarize older turns when the conversation approaches ~80% of the model\'s context window, before a turn starts.' },
   // min 0, not 8000: 0 is the documented "no cap, window-only" value (package.json declares

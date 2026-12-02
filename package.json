@@ -455,6 +455,11 @@
           "default": true,
           "description": "Before an agent turn ends, check the workspace for evidence of every todo it marked complete, and hand back anything it cannot find. Runs only on turns that used the todo list, at most once, with a read-only sub-agent."
         },
+        "tiermux.agent.reviewGate": {
+          "type": "boolean",
+          "default": true,
+          "description": "After a turn changes two or more files and the mechanical gates pass, a read-only review sub-agent reads the diff for defects; findings trigger one fix pass. Independent review catches what a verify/lint exit code cannot — it proves the project still works, not that the change is right. Costs roughly one extra sub-agent call per multi-file turn."
+        },
         "tiermux.agent.lintCommand": {
           "scope": "machine",
           "type": "string",

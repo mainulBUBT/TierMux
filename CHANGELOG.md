@@ -5,6 +5,27 @@ All notable changes to TierMux are documented here. The format is loosely
 
 ## [Unreleased]
 
+### Added — independent review gate (L3) (2026-12-02)
+
+- **A fresh-context critic now reviews the diff before a multi-file turn ends.** Grounded
+  in arXiv 2610.34577 (*Rethinking Verification in Agent Harnesses*): independent review
+  is the best accuracy-per-cost verification layer (+3.9–6.6pp SWE-bench Verified at
+  ~1.0× cost), targeting exactly what exit codes cannot see — insufficient validation and
+  wrong/incomplete fixes. TierMux already had L0 (system-prompt instruction) and a strong
+  L2 (verify + lint + todo-audit gates); the built-in `review` agent existed but only ran
+  when the model chose `delegateTask`. Now the host runs it as a gate: agent mode, turns
+  that changed ≥2 files, skipped on abort/stuck/dismissed/provider-cut.
+- The turn's changed-file list goes to the read-only `review` sub-agent with a verdict
+  contract (`VERDICT: CLEAN|FINDINGS`); FINDINGS triggers ONE fix pass with the report —
+  the review is not re-run. Runs before the lint gate so review-fix edits are linted too.
+  Best-effort throughout: a dead reviewer yields no verdict and the turn ships unchanged.
+- `tiermux.agent.reviewGate` disables it (default on); outcome lands on
+  `AgentResult.reviewOutcome` and the persisted work report — the ResultCard stays silent,
+  matching the other gates' philosophy. Cost bound: one step-capped sub-agent call plus at
+  most one fix pass per qualifying turn.
+- Tests: foundation scenario 32 (8 assertions — findings→one fix pass, clean→no pass,
+  `reviewGate:false`, single-file skip, dead-reviewer survival).
+
 ### Fixed — content-policy refusals no longer fail over (2026-12-02)
 
 - **A provider's content-policy refusal is now treated as the model's answer, not an outage.**

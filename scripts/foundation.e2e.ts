@@ -1780,7 +1780,103 @@ async function main() {
     ok('31. calling it returns the skill body', result.includes('SECRET-DEPLOY-STEPS'), result.slice(0, 120));
   }
 
-  console.log(failures === 0 ? '\nALL 32 FOUNDATION SCENARIOS PASS — gate open for steps 9-10' : `\n${failures} FAILURE(S) — FOUNDATION GATE BLOCKED, adapt the plan before deleting`);
+  // ── Scenario 32: the REVIEW GATE (L3) — an independent critic reads the diff ──
+  // Same bounded shape as the todo audit: agent mode, multi-file turns only, one read-only
+  // sub-agent, ONE fix pass on FINDINGS, best-effort (a dead reviewer never loses the turn).
+  {
+    const { __setSubagentModelForTests } = await import('../src/agent/core/subagent');
+
+    // (a) FINDINGS → the turn gets one fix pass with the report, outcome recorded
+    {
+      const ws = makeWorkspace();
+      const reviewer = createMockModel([{ text: 'foo.txt:1 — the replace dropped the trailing newline.\nVERDICT: FINDINGS' }], 's32-review');
+      __setSubagentModelForTests(reviewer as never);
+      const m = createMockModel([
+        { toolCalls: [{ toolName: 'editFile', input: { path: 'foo.txt', search: 'hello', replace: 'done' } }] },
+        { toolCalls: [{ toolName: 'editFile', input: { path: 'bar.txt', search: 'second', replace: 'changed' } }] },
+        { text: 'finished' },
+        { text: 'fixed what the review found' },
+      ], 's32-a');
+      const out = await runWithWorkspaceRoot(ws.root, () => engineTurn(m, engineOpts({
+        messages: [{ role: 'user', content: 'change two files' }],
+        mode: 'agent', autoApprove: true, reviewGate: true,
+      })));
+      __setSubagentModelForTests(undefined);
+      const sawTask = JSON.stringify(reviewer.calls[0]?.messages ?? []);
+      ok('32. the reviewer was asked about the changed files', sawTask.includes('foo.txt') && sawTask.includes('bar.txt'), sawTask.slice(0, 160));
+      ok('32. findings are reported', out.reviewOutcome === 'findings', String(out.reviewOutcome));
+      ok('32. and the turn got ONE fix pass with the report',
+        JSON.stringify(m.calls[m.calls.length - 1]?.messages ?? []).includes('found defects'), `calls=${m.calls.length}`);
+      ok('32. the work still ships', out.text.length > 0 && ws.read('foo.txt') === 'done world', ws.read('foo.txt'));
+    }
+
+    // (b) CLEAN → no extra pass, outcome recorded
+    {
+      const ws = makeWorkspace();
+      const reviewer = createMockModel([{ text: 'Both edits look right.\nVERDICT: CLEAN' }], 's32-clean');
+      __setSubagentModelForTests(reviewer as never);
+      const m = createMockModel([
+        { toolCalls: [{ toolName: 'editFile', input: { path: 'foo.txt', search: 'hello', replace: 'done' } }] },
+        { toolCalls: [{ toolName: 'editFile', input: { path: 'bar.txt', search: 'second', replace: 'changed' } }] },
+        { text: 'finished' },
+      ], 's32-b');
+      const out = await runWithWorkspaceRoot(ws.root, () => engineTurn(m, engineOpts({
+        messages: [{ role: 'user', content: 'change two files' }],
+        mode: 'agent', autoApprove: true, reviewGate: true,
+      })));
+      __setSubagentModelForTests(undefined);
+      ok('32. a clean review adds no pass', out.reviewOutcome === 'clean' && m.calls.length === 3, `${out.reviewOutcome} calls=${m.calls.length}`);
+    }
+
+    // (c) gate off, single-file turn, or a dead reviewer → never fires / never loses the turn
+    {
+      const ws = makeWorkspace();
+      const reviewer = createMockModel([{ text: 'VERDICT: CLEAN' }], 's32-off');
+      __setSubagentModelForTests(reviewer as never);
+
+      // reviewGate:false with two changed files → reviewer never called
+      const m1 = createMockModel([
+        { toolCalls: [{ toolName: 'editFile', input: { path: 'foo.txt', search: 'hello', replace: 'done' } }] },
+        { toolCalls: [{ toolName: 'editFile', input: { path: 'bar.txt', search: 'second', replace: 'changed' } }] },
+        { text: 'finished' },
+      ], 's32-c1');
+      const out1 = await runWithWorkspaceRoot(ws.root, () => engineTurn(m1, engineOpts({
+        messages: [{ role: 'user', content: 'change two files' }],
+        mode: 'agent', autoApprove: true, reviewGate: false,
+      })));
+      ok('32. reviewGate:false disables it', reviewer.calls.length === 0 && out1.reviewOutcome === undefined);
+
+      // single-file change → below the multi-file threshold, reviewer never called
+      const ws2 = makeWorkspace();
+      const m2 = createMockModel([
+        { toolCalls: [{ toolName: 'editFile', input: { path: 'foo.txt', search: 'hello', replace: 'done' } }] },
+        { text: 'finished' },
+      ], 's32-c2');
+      const out2 = await runWithWorkspaceRoot(ws2.root, () => engineTurn(m2, engineOpts({
+        messages: [{ role: 'user', content: 'change one file' }],
+        mode: 'agent', autoApprove: true, reviewGate: true,
+      })));
+      ok('32. a single-file change never reaches the reviewer', reviewer.calls.length === 0 && out2.reviewOutcome === undefined);
+
+      // reviewer throws → the turn still ships
+      const deadReviewer = { doStream: () => { throw new Error('provider down'); } };
+      __setSubagentModelForTests(deadReviewer as never);
+      const ws3 = makeWorkspace();
+      const m3 = createMockModel([
+        { toolCalls: [{ toolName: 'editFile', input: { path: 'foo.txt', search: 'hello', replace: 'done' } }] },
+        { toolCalls: [{ toolName: 'editFile', input: { path: 'bar.txt', search: 'second', replace: 'changed' } }] },
+        { text: 'finished' },
+      ], 's32-c3');
+      const out3 = await runWithWorkspaceRoot(ws3.root, () => engineTurn(m3, engineOpts({
+        messages: [{ role: 'user', content: 'change two files' }],
+        mode: 'agent', autoApprove: true, reviewGate: true,
+      })));
+      __setSubagentModelForTests(undefined);
+      ok('32. a dead reviewer never loses the turn', out3.text.length > 0 && out3.reviewOutcome === undefined, String(out3.reviewOutcome));
+    }
+  }
+
+  console.log(failures === 0 ? '\nALL 33 FOUNDATION SCENARIOS PASS — gate open for steps 9-10' : `\n${failures} FAILURE(S) — FOUNDATION GATE BLOCKED, adapt the plan before deleting`);
   process.exit(failures === 0 ? 0 : 1);
 }
 

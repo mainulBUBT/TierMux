@@ -56,6 +56,10 @@ export interface AgentResult {
    *  touched (possibly after fix rounds); 'failed' — non-zero even after `agent.lintFixRounds`.
    *  Undefined — no linter detected, no lintable files changed, or no signal. */
   lintOutcome?: 'passed' | 'failed';
+  /** End-of-turn review gate: 'clean' — an independent read-only critic found no defects in
+   *  the diff; 'findings' — it did and one fix pass ran. Undefined — gate off, too few files
+   *  changed, or no verdict. */
+  reviewOutcome?: 'clean' | 'findings';
   /** Structured end-of-turn report, emitted for turns that changed files; the host persists it
    *  and the webview renders the ResultCard from it. */
   workReport?: import('../shared/workReport').WorkReportData;
@@ -99,6 +103,9 @@ export interface AgentOpts {
    *  hooks fire only when true; user hooks (`tiermux.agent.hooks`) always may. Undefined is
    *  treated as not-approved: hooks are opt-in, never default-on for a cloned repo. */
   hooksApproved?: boolean;
+  /** End-of-turn independent review of the diff — mirrors `tiermux.agent.reviewGate`.
+   *  Undefined defaults to on. */
+  reviewGate?: boolean;
   /** The task list this turn inherits (a Continue after a step-cap pause). Injected into the
    *  system prompt when anything is unfinished; the engine keeps it current from todoWrite. */
   todos?: TodoItem[];
