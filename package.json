@@ -477,7 +477,7 @@
           "scope": "machine",
           "type": "array",
           "default": [],
-          "description": "User-level lifecycle hooks — shell commands run automatically on agent events, no model involved. Each entry: { \"event\": \"PreToolUse\" | \"PostToolUse\" | \"SessionStart\", \"command\": \"...\", \"matcher\"?: \"tool-name glob\", \"timeoutMs\"?: number }. The event payload arrives as JSON on stdin ({event, tool, input, sessionId, cwd}). PreToolUse exit code 2 blocks the tool call and its stderr becomes the error the model sees; other non-zero exits are warnings. PostToolUse is observe-only. Project hooks in .tiermux/hooks.json use the same shape but require one-time consent. Disabled entirely when tiermux.agent.commandApproval is 'never'."
+          "description": "User-level lifecycle hooks — shell commands run automatically on agent events, no model involved. Each entry: { \"event\": \"PreToolUse\" | \"PostToolUse\" | \"SessionStart\", \"command\": \"...\", \"matcher\"?: \"tool-name glob — TierMux tool names are camelCase (writeFile, editFile, readFile, runCommand, delegateTask…); matching is case-sensitive\", \"timeoutMs\"?: number }. The event payload arrives as JSON on stdin ({event, tool, input, sessionId, cwd}). PreToolUse exit code 2 blocks the tool call and its stderr becomes the error the model sees; other non-zero exits are warnings. PostToolUse is observe-only. Project hooks in .tiermux/hooks.json use the same shape but require one-time consent. Disabled entirely when tiermux.agent.commandApproval is 'never'."
         },
         "tiermux.agent.verifyFixRounds": {
           "type": "number",

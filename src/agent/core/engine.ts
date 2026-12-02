@@ -1268,7 +1268,11 @@ export async function runTurn(_router: unknown, opts: AgentOpts): Promise<AgentR
   // and it must never lose the turn. Runs BEFORE the lint gate so review-fix edits are linted
   // too — the lint verdict then always describes the final state.
   let reviewOutcome: AgentResult['reviewOutcome'];
-  const reviewFiles = changedFilesFrom(toChatMessages(outcome.responseMessages));
+  // changedFilesFrom keys on tool+path, so writeFile+editFile on ONE file yields two entries —
+  // the multi-file threshold must count distinct paths or a single-file turn pays for a review.
+  const reviewFiles = [...changedFilesFrom(toChatMessages(outcome.responseMessages))
+    .reduce((m, f) => m.set(f.path, f), new Map<string, { path: string; status: 'created' | 'modified' | 'deleted' }>())
+    .values()];
   if ((opts.reviewGate ?? DEFAULT_REVIEW_GATE) && opts.mode === 'agent' && reviewFiles.length >= REVIEW_MIN_FILES
     && !opts.abortSignal?.aborted && !stuckSignature && !askDismissed && !providerCut()) {
     try {

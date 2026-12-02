@@ -55,9 +55,11 @@ boundary argument written down first).
 
 ### Matcher
 
-Tool-name glob only in v1: `Write`, `runCommand`, `mcp__*`, `*`. No regex, no input-field
-matching (v2 candidate). A hook entry is `{ event, matcher?, command }` — matcher absent =
-all tools.
+Tool-name glob only in v1: `writeFile`, `runCommand`, `mcp__*`, `*`. No regex, no
+input-field matching (v2 candidate). A hook entry is `{ event, matcher?, command }` —
+matcher absent = all tools. **Names are TierMux's camelCase tool names and matching is
+case-sensitive** — `Write` (the Claude Code spelling) silently matches nothing; the
+payload's `tool` field always carries the real name.
 
 ### Config surface
 

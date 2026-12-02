@@ -1808,6 +1808,7 @@ async function main() {
       ok('32. and the turn got ONE fix pass with the report',
         JSON.stringify(m.calls[m.calls.length - 1]?.messages ?? []).includes('found defects'), `calls=${m.calls.length}`);
       ok('32. the work still ships', out.text.length > 0 && ws.read('foo.txt') === 'done world', ws.read('foo.txt'));
+      ok('32. the work report carries the verdict', out.workReport?.reviewOutcome === 'findings', String(out.workReport?.reviewOutcome));
     }
 
     // (b) CLEAN → no extra pass, outcome recorded
@@ -1846,17 +1847,36 @@ async function main() {
       })));
       ok('32. reviewGate:false disables it', reviewer.calls.length === 0 && out1.reviewOutcome === undefined);
 
-      // single-file change → below the multi-file threshold, reviewer never called
+      // ONE file touched by TWO tools → changedFilesFrom yields two entries but the path
+      // count is one — below the threshold, reviewer never called (regression: tool+path
+      // dedup used to let writeFile+editFile on one file fake a multi-file turn)
       const ws2 = makeWorkspace();
       const m2 = createMockModel([
-        { toolCalls: [{ toolName: 'editFile', input: { path: 'foo.txt', search: 'hello', replace: 'done' } }] },
+        { toolCalls: [{ toolName: 'writeFile', input: { path: 'foo.txt', content: 'rewritten' } }] },
+        { toolCalls: [{ toolName: 'editFile', input: { path: 'foo.txt', search: 'rewritten', replace: 'final' } }] },
         { text: 'finished' },
       ], 's32-c2');
       const out2 = await runWithWorkspaceRoot(ws2.root, () => engineTurn(m2, engineOpts({
-        messages: [{ role: 'user', content: 'change one file' }],
+        messages: [{ role: 'user', content: 'change one file twice' }],
         mode: 'agent', autoApprove: true, reviewGate: true,
       })));
-      ok('32. a single-file change never reaches the reviewer', reviewer.calls.length === 0 && out2.reviewOutcome === undefined);
+      ok('32. one file via two tools never reaches the reviewer', reviewer.calls.length === 0 && out2.reviewOutcome === undefined);
+
+      // a verdict-free report → gate skips quietly, turn unaffected
+      const ws2b = makeWorkspace();
+      const muteReviewer = createMockModel([{ text: 'I could not run git diff — no verdict.' }], 's32-mute');
+      __setSubagentModelForTests(muteReviewer as never);
+      const m2b = createMockModel([
+        { toolCalls: [{ toolName: 'editFile', input: { path: 'foo.txt', search: 'hello', replace: 'done' } }] },
+        { toolCalls: [{ toolName: 'editFile', input: { path: 'bar.txt', search: 'second', replace: 'changed' } }] },
+        { text: 'finished' },
+      ], 's32-c2b');
+      const out2b = await runWithWorkspaceRoot(ws2b.root, () => engineTurn(m2b, engineOpts({
+        messages: [{ role: 'user', content: 'change two files' }],
+        mode: 'agent', autoApprove: true, reviewGate: true,
+      })));
+      __setSubagentModelForTests(reviewer as never);
+      ok('32. no verdict skips the gate quietly', muteReviewer.calls.length === 1 && out2b.reviewOutcome === undefined && out2b.text.length > 0);
 
       // reviewer throws → the turn still ships
       const deadReviewer = { doStream: () => { throw new Error('provider down'); } };

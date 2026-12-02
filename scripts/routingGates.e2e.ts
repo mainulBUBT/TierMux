@@ -188,6 +188,8 @@ console.log('\n— a content-policy refusal is an answer, not an outage —');
   ok('…and is classified as one', isContentPolicyRefusal(policy));
   ok('Azure ResponsibleAIPolicyViolation classified', isContentPolicyRefusal(new ProviderHttpError('Azure API error 400: ResponsibleAIPolicyViolation', 400)));
   ok('moderation wording classified', isContentPolicyRefusal(new ProviderHttpError('API error 400: request blocked by moderation', 400)));
+  ok('safety-settings wording classified', isContentPolicyRefusal(new ProviderHttpError('API error 400: blocked due to safety settings', 400)));
+  ok('terms-of-service wording classified', isContentPolicyRefusal(new ProviderHttpError('API error 400: your prompt violates our terms of service', 400)));
   ok('context-length 400 still fails over', isFailoverWorthy(new ProviderHttpError('context length exceeded', 400)));
   ok('upstream-outage 400 still fails over', isFailoverWorthy(new ProviderHttpError('Error from provider (Console): Upstream request failed: Endpoint is unavailable.', 400)));
   ok('a bare "policy" word alone does not classify', !isContentPolicyRefusal(new ProviderHttpError('API error 500: policy engine unavailable', 500)));

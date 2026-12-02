@@ -5,6 +5,23 @@ All notable changes to TierMux are documented here. The format is loosely
 
 ## [Unreleased]
 
+### Fixed — QA hardening pass on the new gates (2026-12-02)
+
+- **Review gate threshold counted tool calls, not files.** `changedFilesFrom` keys on
+  tool+path, so `writeFile` + `editFile` on ONE file produced two entries and faked a
+  multi-file turn — the gate (and its sub-agent cost) fired on single-file work. The gate
+  now dedupes by path; foundation scenario 32 pins it.
+- **Hook payloads over 8 KB arrived as invalid JSON.** The cap sliced the serialized
+  payload mid-structure, so a hook's `JSON.parse`/`jq` broke on exactly the large inputs
+  worth auditing. The bulky `input` field now drops to `'[truncated]'` — always valid JSON.
+- **Hook matchers silently missed real tool names.** TierMux tools are camelCase
+  (`writeFile`, `runCommand`…) and matching is case-sensitive — a Claude-Code-style
+  `Write` matcher matched nothing. The e2e now exercises real names, and the setting
+  description + hooks design doc name them explicitly.
+- **Policy-refusal classifier widened** for provider phrasings it missed — `safety
+  settings`/`safety guidelines` (Vertex/Gemini-style blocks) and `terms of service` —
+  which would otherwise have failed over and routed around the filter.
+
 ### Added — independent review gate (L3) (2026-12-02)
 
 - **A fresh-context critic now reviews the diff before a multi-file turn ends.** Grounded

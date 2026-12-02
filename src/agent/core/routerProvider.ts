@@ -69,7 +69,7 @@ export interface RouterProviderOptions {
  *  provider-generated phrases (OpenAI `content_policy_violation`, Azure
  *  `ResponsibleAIPolicyViolation`, generic moderation/filter wording); bare "policy" or
  *  "safety" would false-positive on legitimate provider errors. */
-const CONTENT_POLICY_RE = /content[_ ]?policy|usage polic|moderation|responsibleaipolicyviolation|content[_ ]?filter|flagged|jailbreak|harmful content|safety (?:system|violation|policy|filter)|rejected as a result/i;
+const CONTENT_POLICY_RE = /content[_ ]?policy|usage polic|moderation|responsibleaipolicyviolation|content[_ ]?filter|flagged|jailbreak|harmful content|safety (?:system|violation|policy|filter|settings|guidelines)|terms of service|rejected as a result/i;
 
 export function isContentPolicyRefusal(e: unknown): boolean {
   return e instanceof Error && CONTENT_POLICY_RE.test(e.message);

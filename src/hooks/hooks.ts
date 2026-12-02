@@ -110,7 +110,11 @@ interface HookRun {
 async function runHook(spec: HookSpec, payload: HookPayload, signal?: AbortSignal): Promise<HookRun> {
   const cwd = (() => { try { return effectiveRootUri().fsPath; } catch { return process.cwd(); } })();
   let input = JSON.stringify(payload);
-  if (input.length > PAYLOAD_CHARS) input = input.slice(0, PAYLOAD_CHARS);
+  if (input.length > PAYLOAD_CHARS) {
+    // Slicing the serialized payload mid-structure would hand the hook INVALID JSON on stdin —
+    // drop the bulky field instead so `jq`/JSON.parse always works.
+    input = JSON.stringify({ ...payload, input: '[truncated]' });
+  }
   const res = await runShell(spec.command, {
     cwd, timeoutMs: spec.timeoutMs ?? DEFAULT_TIMEOUT_MS, signal, input,
   });

@@ -34,7 +34,7 @@ fs.writeFileSync(preJs, `
 let d='';process.stdin.on('data',c=>d+=c).on('end',()=>{
   const p=JSON.parse(d||'{}');
   require('fs').appendFileSync(${JSON.stringify(path.join(tmp, 'seen-pre.jsonl'))}, JSON.stringify(p)+'\\n');
-  if(p.tool==='Write'){process.stderr.write('no writes allowed');process.exit(2);}
+  if(p.tool==='writeFile'){process.stderr.write('no writes allowed');process.exit(2);}
   process.exit(0);
 });`);
 const postJs = path.join(tmp, 'post.js');
@@ -48,7 +48,7 @@ const startJs = path.join(tmp, 'start.js');
 fs.writeFileSync(startJs, `process.stdout.write('session is live');`);
 
 const hooksJson = [
-  { event: 'PreToolUse', matcher: 'Write', command: `node ${preJs}` },
+  { event: 'PreToolUse', matcher: 'writeFile', command: `node ${preJs}` },
   { event: 'PostToolUse', command: `node ${postJs}` },
   { event: 'SessionStart', command: `node ${startJs}` },
   { event: 'Bogus', command: 'x' },        // unknown event — dropped
@@ -62,12 +62,13 @@ async function main(): Promise<void> {
   const proj = loadProjectHooks(root);
   assert(proj.hooks.length === 3, `project hooks: 3 valid of 6 entries (got ${proj.hooks.length})`);
   assert(!!proj.hash, 'project hooks carry a consent hash');
-  assert(proj.hooks[0].matcher === 'Write' && proj.hooks[0].event === 'PreToolUse', 'matcher + event parsed');
+  assert(proj.hooks[0].matcher === 'writeFile' && proj.hooks[0].event === 'PreToolUse', 'matcher + event parsed');
 
   // --- matching ---
   const pre = proj.hooks[0];
   const post = proj.hooks[1];
-  assert(hookMatches(pre, 'Write') && !hookMatches(pre, 'readFile'), 'matcher glob: Write only');
+  assert(hookMatches(pre, 'writeFile') && !hookMatches(pre, 'readFile')
+    && hookMatches({ event: 'PreToolUse', matcher: 'write*', command: 'x' }, 'writeFile'), 'matcher glob: writeFile / write*');
   assert(hookMatches(post, 'anythingAtAll'), 'no matcher = every tool');
   assert(hookMatches(proj.hooks[2], 'whatever'), 'SessionStart matches unconditionally');
 
@@ -102,11 +103,11 @@ async function main(): Promise<void> {
   assert(denyRead === undefined && !fs.existsSync(preSeenPath),
     'PreToolUse readFile: matcher kept the hook from firing');
 
-  // PreToolUse on Write: the hook runs (records its stdin payload), exit 2 → deny reason.
-  const denyWrite = await runner.preToolUse('Write', { path: 'b.ts', content: 'x' });
-  assert(typeof denyWrite === 'string' && denyWrite.includes('no writes allowed'), `PreToolUse Write blocked with stderr reason (got ${JSON.stringify(denyWrite)})`);
+  // PreToolUse on writeFile: the hook runs (records its stdin payload), exit 2 → deny reason.
+  const denyWrite = await runner.preToolUse('writeFile', { path: 'b.ts', content: 'x' });
+  assert(typeof denyWrite === 'string' && denyWrite.includes('no writes allowed'), `PreToolUse writeFile blocked with stderr reason (got ${JSON.stringify(denyWrite)})`);
   const seenPre = fs.readFileSync(preSeenPath, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
-  assert(seenPre.length === 1 && seenPre[0].event === 'PreToolUse' && seenPre[0].tool === 'Write'
+  assert(seenPre.length === 1 && seenPre[0].event === 'PreToolUse' && seenPre[0].tool === 'writeFile'
     && seenPre[0].sessionId === 's-test' && typeof seenPre[0].cwd === 'string',
     'stdin payload carries event/tool/sessionId/cwd');
 
@@ -124,17 +125,24 @@ async function main(): Promise<void> {
   let execCalls = 0;
   const tools = {
     readFile: { execute: async () => { execCalls++; return 'READ'; } },
-    Write: { execute: async () => { execCalls++; return 'WROTE'; } },
+    writeFile: { execute: async () => { execCalls++; return 'WROTE'; } },
   } as unknown as ToolSet;
   const wrapped = withToolHooks(tools, runner);
   const readRes = await (wrapped.readFile as { execute: (i: unknown, o: unknown) => Promise<unknown> }).execute({}, {});
   assert(readRes === 'READ' && execCalls === 1, 'allowed tool executes normally');
-  const writeRes = await (wrapped.Write as { execute: (i: unknown, o: unknown) => Promise<unknown> }).execute({}, {});
+  const writeRes = await (wrapped.writeFile as { execute: (i: unknown, o: unknown) => Promise<unknown> }).execute({}, {});
   assert(execCalls === 1 && typeof (writeRes as { error?: string }).error === 'string'
     && (writeRes as { error: string }).error.includes('no writes allowed'),
     'denied tool returns {error} and never executes');
   const postCount = fs.readFileSync(path.join(tmp, 'seen-post.jsonl'), 'utf8').trim().split('\n').length;
   assert(postCount === 2, 'PostToolUse fired for the successful call only');
+
+  // A payload over the cap must stay VALID JSON — the bulky field drops to '[truncated]'
+  // rather than slicing the serialization mid-structure (a hook's JSON.parse would break).
+  await runner.postToolUse('readFile', { path: 'big.ts', blob: 'z'.repeat(20_000) }, 'ok');
+  const bigLine = fs.readFileSync(path.join(tmp, 'seen-post.jsonl'), 'utf8').trim().split('\n').pop()!;
+  const bigPayload = JSON.parse(bigLine) as { input?: unknown };
+  assert(bigPayload.input === '[truncated]', 'oversized payload stays valid JSON with input truncated');
 
   // Failing hook (non-zero, non-2) warns but never blocks.
   const badRunner = createHookRunner({
