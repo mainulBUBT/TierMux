@@ -5,6 +5,19 @@ All notable changes to TierMux are documented here. The format is loosely
 
 ## [Unreleased]
 
+### Fixed — content-policy refusals no longer fail over (2026-12-02)
+
+- **A provider's content-policy refusal is now treated as the model's answer, not an outage.**
+  `isFailoverWorthy` used to rotate on every 400 — including moderation blocks
+  (`content_policy_violation`, `ResponsibleAIPolicyViolation`, "rejected as a result of our
+  safety system"), which meant Auto quietly shopped the same prompt across the whole chain
+  until some model answered — routing around a filter is how a filter gets bypassed, and a
+  refusal says nothing about the model's health. Policy refusals now surface verbatim: no
+  failover, no cooldown, no quarantine. Context-length 400s, upstream outages and every other
+  retryable status are unchanged; a `content_filter` finish_reason on a 200 stream is logged
+  (`rp.contentFilter`) instead of looking like an ordinary stop. Tests: 8 new assertions in
+  `test:e2e:routing-gates`.
+
 ### Added — per-edit lint gate (2026-12-02)
 
 - **The project's own linter now runs on just the files a turn touched.** The verify gate

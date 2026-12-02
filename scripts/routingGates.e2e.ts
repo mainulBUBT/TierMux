@@ -5,7 +5,7 @@
  * whole chain in ~4s. Run: npm run test:e2e:routing-gates */
 import { selectModel, setModelSources, noteModelFailure, canonicalModelId, __resetTaskRoundCounters } from '../src/router/picker';
 import { NoVisionModelError } from '../src/router/errors';
-import { resolveCandidates, isFailoverWorthy, isAccountLevel } from '../src/agent/core/routerProvider';
+import { resolveCandidates, isFailoverWorthy, isAccountLevel, isContentPolicyRefusal } from '../src/agent/core/routerProvider';
 import { TASK_ROUTING } from '../src/router/picker';
 import { ProviderHttpError } from '../src/providers/base';
 import type { FallbackEntry } from '../src/shared/types';
@@ -176,6 +176,22 @@ console.log('\n— an account-level refusal condemns the platform, not just the 
   // models still serve, so this must not condemn opencode for the rest of the step.
   ok('a 401 naming the model as unsupported is NOT account-level',
     !accountLevel(new ProviderHttpError('OpenCode Zen API error 401: Model hy3-free is not supported', 401)));
+}
+
+console.log('\n— a content-policy refusal is an answer, not an outage —');
+{
+  // LiteLLM keeps content_policy_fallbacks as a SEPARATE list for this reason: routing
+  // around a filter is how a filter gets bypassed, and a refusal says nothing about the
+  // model's health (no cooldown either — the catch blocks throw before recordOutcome).
+  const policy = new ProviderHttpError('OpenAI API error 400: Your request was rejected as a result of our safety system', 400);
+  ok('a policy refusal does NOT fail over', !isFailoverWorthy(policy));
+  ok('…and is classified as one', isContentPolicyRefusal(policy));
+  ok('Azure ResponsibleAIPolicyViolation classified', isContentPolicyRefusal(new ProviderHttpError('Azure API error 400: ResponsibleAIPolicyViolation', 400)));
+  ok('moderation wording classified', isContentPolicyRefusal(new ProviderHttpError('API error 400: request blocked by moderation', 400)));
+  ok('context-length 400 still fails over', isFailoverWorthy(new ProviderHttpError('context length exceeded', 400)));
+  ok('upstream-outage 400 still fails over', isFailoverWorthy(new ProviderHttpError('Error from provider (Console): Upstream request failed: Endpoint is unavailable.', 400)));
+  ok('a bare "policy" word alone does not classify', !isContentPolicyRefusal(new ProviderHttpError('API error 500: policy engine unavailable', 500)));
+  ok('a network error never classifies', !isContentPolicyRefusal(new Error('fetch failed')));
 }
 
 console.log('— a 404 / a 400-with-tools quarantines the MODEL, not just the moment —');

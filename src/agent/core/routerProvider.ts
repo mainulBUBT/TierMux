@@ -62,11 +62,26 @@ export interface RouterProviderOptions {
   onSelectionRationale?: (info: import('../../router/picker').SelectionRationale) => void;
 }
 
+/** A provider-side content-policy refusal — the model's ANSWER, not an outage. Failover
+ *  must not route around it (LiteLLM keeps `content_policy_fallbacks` as a SEPARATE list for
+ *  the same reason; routing around a filter is how a filter gets bypassed), and it must not
+ *  cool the model down — a refusal says nothing about health. Patterns are the strong,
+ *  provider-generated phrases (OpenAI `content_policy_violation`, Azure
+ *  `ResponsibleAIPolicyViolation`, generic moderation/filter wording); bare "policy" or
+ *  "safety" would false-positive on legitimate provider errors. */
+const CONTENT_POLICY_RE = /content[_ ]?policy|usage polic|moderation|responsibleaipolicyviolation|content[_ ]?filter|flagged|jailbreak|harmful content|safety (?:system|violation|policy|filter)|rejected as a result/i;
+
+export function isContentPolicyRefusal(e: unknown): boolean {
+  return e instanceof Error && CONTENT_POLICY_RE.test(e.message);
+}
+
 /** Retryable candidate failure: rate limit, auth, quota/credit (402/403 — free gateways
  *  answer "out of credit" that way), server error, network abort/timeout, 400/413 ("context
  *  length exceeded" is per-model; the next model can succeed) and 404 (the model is gone from
- *  this provider). 401 counts so the key loop can rotate a single dead key first. */
+ *  this provider). 401 counts so the key loop can rotate a single dead key first. A content
+ *  policy refusal is NOT retryable — see isContentPolicyRefusal. */
 export function isFailoverWorthy(e: unknown): boolean {
+  if (isContentPolicyRefusal(e)) return false;
   if (e instanceof ProviderHttpError) {
     return e.status === 400 || e.status === 401 || e.status === 402 || e.status === 403
       || e.status === 404 || e.status === 408 || e.status === 413 || e.status === 429
@@ -913,6 +928,13 @@ function createPickerProvider(providerOpts: RouterProviderOptions): LanguageMode
             // An abort is the user's Stop (or a parent's deadline), not a failure of the model.
             // Live probe 2026-11-25: pressing Stop mid-reply put a healthy model into cooldown.
             if (options.abortSignal?.aborted) throw options.abortSignal.reason ?? e;
+            // A policy refusal is the provider's answer: surface it verbatim — no cooldown
+            // (it says nothing about the model's health) and no failover (routing around a
+            // refusal is how a filter gets bypassed).
+            if (isContentPolicyRefusal(e)) {
+              diagLog('rp.policyRefusal', `${c.platform}::${c.modelId} refused on content policy — surfacing, no failover`);
+              throw e;
+            }
             lastError = e;
             candidateError = e;
             recordOutcome(c.platform, c.modelId, false);
@@ -1440,6 +1462,12 @@ function createPickerProvider(providerOpts: RouterProviderOptions): LanguageMode
             if (finish === null) {
               diagLog('rp.noFinishReason', `${c.platform}::${c.modelId} stream ended without a finish_reason (ended by ${streamEnd ?? 'adapter'}) after ${Date.now() - candidateStart}ms — reported as ${cut ? "'interrupted'" : "'stop'"}`);
             }
+            // A 200 that ends on content_filter is the provider's refusal arriving as a normal
+            // finish (OpenAI shape): the filtered output IS the answer — never a failover, and
+            // now visible in diag instead of looking like an ordinary stop.
+            if (finish === 'content_filter') {
+              diagLog('rp.contentFilter', `${c.platform}::${c.modelId} stream ended on content_filter — reply cut by the provider's filter`);
+            }
             controller.enqueue({
               type: 'finish',
               finishReason: {
@@ -1456,6 +1484,13 @@ function createPickerProvider(providerOpts: RouterProviderOptions): LanguageMode
             // An abort is the user's Stop (or a parent's deadline), not a failure of the model.
             // Live probe 2026-11-25: pressing Stop mid-reply put a healthy model into cooldown.
             if (options.abortSignal?.aborted) { controller.error(options.abortSignal.reason ?? e); return; }
+            // Same policy-refusal rule as doGenerate: the provider's answer, surfaced
+            // verbatim — no cooldown, no failover around the filter.
+            if (isContentPolicyRefusal(e)) {
+              diagLog('rp.policyRefusal', `${c.platform}::${c.modelId} refused on content policy — surfacing, no failover`);
+              controller.error(e);
+              return;
+            }
             lastError = e;
             candidateError = e;
             diagLog('rp.candidate', `${c.platform}::${c.modelId} failed after ${Date.now() - candidateStart}ms`);
