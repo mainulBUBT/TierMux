@@ -516,6 +516,11 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   private statusOf = new Map<string, SessionStatus>();
   private ready = false;
   private outQueue: OutMessage[] = [];
+  /** Pop-out windows (the detach button): full clones of the sidebar webview — same
+   *  viewedSessionId, same live run. `post()` broadcasts to all of them; only
+   *  `switchSession` is targeted, because it rebuilds the transcript view. */
+  private panels = new Map<string, { panel: vscode.WebviewPanel; ready: boolean; queue: OutMessage[] }>();
+  private panelSeq = 0;
   private mcpRegistry?: McpRegistryItem[];
   private mcpStartRequested = false;
   /** Concurrency cap state: sessions with a live agent run + the FIFO of waiting starts. */
@@ -775,8 +780,22 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   }
 
   private post(msg: OutMessage): void {
-    if (!this.view || !this.ready) { this.outQueue.push(msg); return; }
-    void this.view.webview.postMessage(msg);
+    if (!this.view || !this.ready) this.outQueue.push(msg);
+    else void this.view.webview.postMessage(msg);
+    for (const e of this.panels.values()) {
+      if (e.ready) void e.panel.webview.postMessage(msg);
+      else e.queue.push(msg);
+    }
+    // Keep pop-out titles on the viewed session's name (they're full clones).
+    if (msg.type === 'sessionTitle' && msg.sessionId === this.viewedSessionId) {
+      for (const e of this.panels.values()) e.panel.title = `TierMux — ${msg.title}`;
+    }
+  }
+
+  /** Post to exactly one webview — used for the pop-out's switchSession, the one message
+   *  that must NOT hit the other views (it would rebuild their transcript mid-scroll). */
+  private postTo(webview: vscode.Webview, msg: OutMessage): void {
+    void webview.postMessage(msg);
   }
 
   /** Post an ephemeral interactive card (approval/plan/askUser) AND cache it on the session,
@@ -1124,9 +1143,26 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     this.postSessionList();
   }
 
-  private async onMessage(m: InMessage): Promise<void> {
+  private async onMessage(m: InMessage, popout?: { panel: vscode.WebviewPanel; ready: boolean; queue: OutMessage[] }): Promise<void> {
     switch (m.type) {
       case 'ready': {
+        if (popout) {
+          // A pop-out window booted: catch it up exactly like the sidebar's ready flow, but
+          // deliver switchSession to THIS webview only — broadcasting it would rebuild the
+          // sidebar's transcript (scroll loss) for no reason. Everything else is ordinary
+          // broadcast state the panel receives because ready=true now.
+          popout.ready = true;
+          for (const q of popout.queue.splice(0)) this.postTo(popout.panel.webview, q);
+          const ps = this.current();
+          this.postSessionList();
+          this.postTo(popout.panel.webview, { type: 'switchSession', sessionId: ps.id, messages: ps.transcript });
+          this.post({ type: 'busy', sessionId: ps.id, busy: !!ps.activeRequestId });
+          this.postLiveRunState(ps);
+          this.postCheckpoints(ps);
+          await this.sendConfig();
+          void this.fetchAnnouncements();
+          break;
+        }
         this.ready = true;
         this.flushQueue();
         // Transcript first — it is all in memory. The config (secret reads, MCP) follows; the
@@ -1156,6 +1192,35 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         taskRegistryFor(this.current().id).stop(m.taskId, 'the /tasks popover');
         this.postBackgroundTasks(this.current().id);
         break;
+      case 'popOut': {
+        // One pop-out at a time — it's a mirrored clone, so a second adds nothing but tab spam.
+        const existing = this.panels.values().next().value;
+        if (existing) { existing.panel.reveal(); break; }
+        const panel = vscode.window.createWebviewPanel(
+          ChatViewProvider.viewType,
+          'TierMux',
+          vscode.ViewColumn.Active,
+          {
+            enableScripts: true,
+            localResourceRoots: [vscode.Uri.joinPath(this.extensionUri, 'media')],
+            retainContextWhenHidden: true, // the run keeps going while the tab is hidden
+          },
+        );
+        const entry = { panel, ready: false, queue: [] as OutMessage[] };
+        const id = `popout-${++this.panelSeq}`;
+        this.panels.set(id, entry);
+        panel.webview.html = this.getHtml(panel.webview);
+        panel.webview.onDidReceiveMessage((mm: InMessage) => {
+          this.onMessage(mm, entry).catch((e) => {
+            console.error('[tiermux] pop-out onMessage failed', mm.type, e);
+            const s = this.current();
+            this.post({ type: 'busy', sessionId: s.id, busy: false });
+            this.post({ type: 'error', sessionId: s.id, message: e instanceof Error ? e.message : String(e) });
+          });
+        });
+        panel.onDidDispose(() => { this.panels.delete(id); });
+        break;
+      }
       case 'getAnnouncements':
         void this.fetchAnnouncements();
         break;

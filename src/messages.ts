@@ -271,6 +271,9 @@ export type InMessage =
   | { type: 'listBackgroundTasks' }
   /** The /tasks popover kills one task; the host re-posts the refreshed list. */
   | { type: 'stopBackgroundTask'; taskId: string }
+  /** Detach: open the chat in a separate editor-area window (a mirrored WebviewPanel —
+   *  same session, same live run; session switches stay in sync across both views). */
+  | { type: 'popOut' }
   /** Mark announcements seen (clears the unseen dot). `ids` marks just those items — sent
    *  when a tip card is actually expanded, so the dot survives merely opening the page.
    *  Omitting `ids` marks everything ("Mark all read"). */

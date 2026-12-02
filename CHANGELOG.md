@@ -14,6 +14,14 @@ All notable changes to TierMux are documented here. The format is loosely
   finish notifications and session-switch toasts already cover the away case. On turn end
   the card flips to "Finished — View result". Per-pane, so each session remembers its own
   detach state across tab switches.
+- **Detach now opens a real pop-out window.** The detach button sends `popOut`: the host
+  creates a `WebviewPanel` running the same webview bundle — a mirrored clone of the
+  sidebar (same `viewedSessionId`, same live run, sessions stay in sync across both
+  views). `post()` broadcasts to all views; only `switchSession` is targeted so the
+  other view's transcript/scroll is never rebuilt. The pane still collapses to the
+  background-work card, and re-clicking detach reveals the existing window instead of
+  spawning duplicates. Panel titles track the session name; `retainContextWhenHidden`
+  keeps the run alive while the tab is hidden.
 - **/tasks popover: the session's background tasks, one click away.** A new toolbar button
   (server icon + running-count badge) opens a popover listing this session's
   `runCommand {"background":true}` tasks — command, status, age — with a Stop button per

@@ -1994,6 +1994,9 @@ import { handleToolStatus } from './handlers/toolStatus';
   $('#btn-attach').addEventListener('click', () => send({ type: 'attachFromWorkspace' }));
   $('#btn-announcements').addEventListener('click', () => toggleAnnouncements());
   $('#btn-detach').addEventListener('click', () => {
+    // Detach = move the live view into its own window, then collapse this pane to the
+    // background-work card. The pop-out is a mirrored clone — same session, same run.
+    send({ type: 'popOut' });
     const p = viewedSessionId ? panes.get(viewedSessionId) : null;
     if (p) setPaneDetached(p, true);
   });
