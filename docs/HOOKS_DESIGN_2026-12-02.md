@@ -134,6 +134,34 @@ required before ship:
 3. Per-hook timeout default: 10s feels right; worth a setting?
 4. Session-scoped vs workspace-scoped consent for `hooks.json` (workspace trust precedent?).
 
+## Implementation notes (MVP shipped 2026-12-02 — `src/hooks/hooks.ts`)
+
+Resolutions taken at build time:
+
+1. **Denial shape**: `{ error: 'Blocked by hook `<cmd>`: <stderr>' }` — the same channel a
+   permission denial uses; the model already knows how to read it. No new transcript shape.
+2. **PostToolUse is observe-only** in v1 — non-zero exits surface via `onWarning`, the tool
+   result is never altered. Context injection deferred until the consent UX proves out.
+3. **Timeout**: per-hook `timeoutMs` in the spec, default 10s, hard cap 60s — no global
+   setting for v1.
+4. **Consent scope**: per-workspace (`workspaceState` memento), keyed by sha1 of the
+   hooks.json bytes — editing the file re-asks. One modal per content per window; approve
+   stores `{hash, 'approved'}`, anything else stores `'denied'` for that hash.
+
+Deliberate deviations / simplifications vs the design above:
+
+- **Sequential, not parallel** hook execution — matches the project's existing stance
+  (EXPLORE_PARALLEL=1 for the same rate-limit reason); hooks are shell commands, order is
+  deterministic and debuggable.
+- Payload cap 8KB on stdin (tool inputs can carry whole files); PostToolUse payload adds
+  a capped `output` field.
+- Hooks wrap the ToolSet **outside** `dedupeReads` — a denied call is never served from
+  the read cache.
+- `SessionStart` fires once per session from the host before the first agent run; output
+  lands as transcript `notice`s. `SessionEnd`/`UserPromptSubmit`/`Stop` remain phase 2.
+- Sub-agent tool calls are NOT hooked (separate toolset, no approval flow — same boundary
+  as everything else read-only there).
+
 ## Verification plan (when built)
 
 - `hooks.e2e.ts`: fixture `.tiermux/hooks.json` — PreToolUse deny on `writeFile` produces a

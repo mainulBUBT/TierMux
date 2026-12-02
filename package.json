@@ -468,6 +468,12 @@
           "maximum": 5,
           "description": "When the lint command fails after a turn edits files, the findings are fed back to the agent for up to this many fix-and-recheck rounds before the turn reports them. The agent owns the recheck — no manual re-run needed. 0 reports the findings without retrying (it does not disable the check; set tiermux.agent.lintCommand to 'off' for that)."
         },
+        "tiermux.agent.hooks": {
+          "scope": "machine",
+          "type": "array",
+          "default": [],
+          "description": "User-level lifecycle hooks — shell commands run automatically on agent events, no model involved. Each entry: { \"event\": \"PreToolUse\" | \"PostToolUse\" | \"SessionStart\", \"command\": \"...\", \"matcher\"?: \"tool-name glob\", \"timeoutMs\"?: number }. The event payload arrives as JSON on stdin ({event, tool, input, sessionId, cwd}). PreToolUse exit code 2 blocks the tool call and its stderr becomes the error the model sees; other non-zero exits are warnings. PostToolUse is observe-only. Project hooks in .tiermux/hooks.json use the same shape but require one-time consent. Disabled entirely when tiermux.agent.commandApproval is 'never'."
+        },
         "tiermux.agent.verifyFixRounds": {
           "type": "number",
           "default": 1,
@@ -686,6 +692,7 @@
     "test:e2e:think-split": "esbuild scripts/thinkSplit.e2e.ts --bundle --platform=node --format=cjs --external:vscode --outfile=dist/thinkSplit.e2e.cjs && node -r ./scripts/vscodeMock.cjs dist/thinkSplit.e2e.cjs",
     "test:e2e:verify-detect": "esbuild scripts/verifyDetect.e2e.ts --bundle --platform=node --format=cjs --external:vscode --outfile=dist/verifyDetect.e2e.cjs && node -r ./scripts/vscodeMock.cjs dist/verifyDetect.e2e.cjs",
     "test:e2e:lint-detect": "esbuild scripts/lintDetect.e2e.ts --bundle --platform=node --format=cjs --external:vscode --outfile=dist/lintDetect.e2e.cjs && node -r ./scripts/vscodeMock.cjs dist/lintDetect.e2e.cjs",
+    "test:e2e:hooks": "esbuild scripts/hooks.e2e.ts --bundle --platform=node --format=cjs --external:vscode --outfile=dist/hooks.e2e.cjs && node -r ./scripts/vscodeMock.cjs dist/hooks.e2e.cjs",
     "test:e2e:checkpoint-persist": "esbuild scripts/checkpointPersist.e2e.ts --bundle --platform=node --format=cjs --external:vscode --external:@vscode/ripgrep --outfile=dist/checkpointPersist.e2e.cjs && node -r ./scripts/vscodeMock.cjs dist/checkpointPersist.e2e.cjs",
     "test:e2e:plan-structurer": "esbuild scripts/planStructurer.e2e.ts --bundle --platform=node --format=cjs --external:vscode --external:@vscode/ripgrep --outfile=dist/planStructurer.e2e.cjs && node -r ./scripts/vscodeMock.cjs dist/planStructurer.e2e.cjs",
     "test:e2e:command-classify": "esbuild scripts/commandClassify.e2e.ts --bundle --platform=node --format=cjs --external:vscode --outfile=dist/commandClassify.e2e.cjs && node dist/commandClassify.e2e.cjs",

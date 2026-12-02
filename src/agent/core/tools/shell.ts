@@ -21,6 +21,8 @@ export interface ShellOptions {
   /** Per-stream cap in chars. Past it the stream keeps its first quarter and a rolling tail,
    *  with a marker where the middle was dropped. */
   streamCap?: number;
+  /** Written to the child's stdin then closed — hooks pass their event payload this way. */
+  input?: string;
 }
 
 const KILL_GRACE_MS = 250;
@@ -90,6 +92,7 @@ export function runShell(command: string, opts: ShellOptions): Promise<ShellResu
       resolve({ ...r, stdout: out.toString(), stderr: err.toString() });
     };
     const child = spawn(shell, args, { cwd: opts.cwd, detached: process.platform !== 'win32', windowsHide: true });
+    if (opts.input !== undefined) child.stdin?.end(opts.input);
     const onAbort = (): void => {
       killTree(child);
       finish({ exitCode: null, error: 'Aborted.' });

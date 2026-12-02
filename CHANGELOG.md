@@ -28,6 +28,17 @@ All notable changes to TierMux are documented here. The format is loosely
   tasks (dev servers, watchers, long builds) with status and age, `/tasks stop <id>` kills one,
   and `/tasks stop-all` kills every running one — no model call spent. Listed in the slash
   autocomplete.
+- **Lifecycle hooks (MVP)** — deterministic shell commands fired on agent events, no model
+  involved (`src/hooks/hooks.ts`, design: `docs/HOOKS_DESIGN_2026-12-02.md`). Two config
+  surfaces: `.tiermux/hooks.json` in a project (consent-gated — one modal per file content,
+  keyed by hash, editing re-asks) and the `tiermux.agent.hooks` setting (user-level, always
+  trusted). MVP events: `PreToolUse` (exit code 2 blocks the call and its stderr becomes the
+  tool error the model reads; other non-zero exits warn), `PostToolUse` (observe-only), and
+  `SessionStart` (output lands as transcript notices, once per session). Tool-name glob
+  matching, per-hook `timeoutMs` (default 10s, cap 60s), JSON event payload on stdin
+  (`{event, tool, input, sessionId, cwd}`, capped at 8KB). Hooks wrap the ToolSet outside the
+  read-dedupe layer so a denied call is never served from cache; `commandApproval: "never"`
+  disables the whole surface. Sub-agent calls are not hooked. Test: `test:e2e:hooks`.
 
 ### Changed — AI SDK 7.0.181 (2026-11-24)
 

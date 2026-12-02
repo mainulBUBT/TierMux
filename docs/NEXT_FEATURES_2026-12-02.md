@@ -49,12 +49,17 @@ default and reflects errors back, capped at 3 rounds.
 
 **Verify:** unit tests for the detector + scoping; e2e fixture project with a failing lint.
 
-## Feature 2 — hooks (design doc first, per OPEN_SOURCE_AGENTS deferral) — 📄 DESIGN DONE 2026-12-02
+## Feature 2 — hooks — ✅ MVP IMPLEMENTED 2026-12-02
 
-Full design pass: **`docs/HOOKS_DESIGN_2026-12-02.md`**. MVP = `PreToolUse` (can deny),
-`PostToolUse` (observe), `SessionStart`; `.tiermux/hooks.json` + `tiermux.agent.hooks`;
-consent-gated project hooks; `commandApproval: 'never'` kills the surface. Implementation
-awaits approval of the open questions listed there.
+Full design pass: **`docs/HOOKS_DESIGN_2026-12-02.md`** (open questions resolved at build
+time — see its "Implementation notes" section). Shipped: `src/hooks/hooks.ts` —
+`PreToolUse` (exit 2 denies, stderr becomes the tool error), `PostToolUse` (observe-only),
+`SessionStart`; `.tiermux/hooks.json` + `tiermux.agent.hooks`; consent-gated project hooks
+(sha1-of-file hash in workspaceState, modal approve, editing re-asks);
+`commandApproval: 'never'` kills the surface. Payload = JSON on stdin; hooks wrap the
+ToolSet OUTSIDE `dedupeReads` so a denied call is never cache-served. Host fires
+SessionStart once per session; consent prompt once per file content in `handleSend`.
+Test: `test:e2e:hooks` (22 assertions).
 
 **Gap:** the largest remaining one vs Claude Code/OpenCode — deterministic lifecycle
 automation. Deferred until a design pass "of the same rigor as the permission policy."

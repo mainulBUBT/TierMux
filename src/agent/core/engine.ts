@@ -23,6 +23,7 @@ import { makeRepairViaModelSelfCorrection } from './repair';
 import { compactIfNeeded, ageToolOutputs } from './compact';
 import { resolveVerifyCommand, runVerifyCommand } from './tools/workspace/verifyCommand';
 import { resolveLintCommand, runLintCommand } from './tools/workspace/lintCommand';
+import { loadApprovedHooks, createHookRunner, withToolHooks } from '../../hooks/hooks';
 import { capMiddle } from './tools/capOutput';
 import { resolvePolicy, policyFromSettings } from '../../permissions/policy';
 import { recordOutcome, findCatalogModel, peekTopModel } from '../../router/picker';
@@ -443,7 +444,7 @@ export async function runTurn(_router: unknown, opts: AgentOpts): Promise<AgentR
   /** The task list as it stands: inherited on a Continue, replaced by each todoWrite. Drives
    *  the audit gate and the caller's remaining-items note. */
   let lastTodos: TodoItem[] | undefined = opts.todos;
-  const tools: ToolSet = dedupeReads(buildV3ToolSet(opts.mode, {
+  const deduped = dedupeReads(buildV3ToolSet(opts.mode, {
     abortSignal: opts.abortSignal,
     sessionId: opts.sessionId,
     requestId: opts.requestId,
@@ -470,6 +471,17 @@ export async function runTurn(_router: unknown, opts: AgentOpts): Promise<AgentR
       diagLog('engine.stuck', `${sig.slice(0, 80)} repeated ${count}× — stopping the turn (resumable)`);
     }
   });
+
+  // Hooks wrap OUTSIDE dedupeReads: a hook-denied call must not be served from the read cache,
+  // and PostToolUse observes every real execution. Consent-gated project hooks + always-trusted
+  // user hooks; commandApproval:'never' disables the whole surface inside createHookRunner.
+  const hookRunner = createHookRunner({
+    hooks: loadApprovedHooks({ projectApproved: opts.hooksApproved === true }),
+    sessionId: opts.sessionId,
+    signal: opts.abortSignal,
+    onWarning: opts.onWarning,
+  });
+  const tools: ToolSet = hookRunner ? withToolHooks(deduped, hookRunner) : deduped;
 
   const model: LanguageModel = modelOverride ?? createRouterProvider({
     effort: opts.effort,

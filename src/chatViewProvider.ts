@@ -43,6 +43,7 @@ import { TITLE_SYSTEM } from './agent/prompts';
 import { addDecisions, formatDecisionsForPrompt } from './agent/planDecisions';
 import { exploreQuestions, runExploreBatch, EXPLORE_PARALLEL } from './agent/exploreBatch';
 import { runSubagent } from './agent/core/subagent';
+import { loadProjectHooks, loadApprovedHooks, createHookRunner } from './hooks/hooks';
 import { formatSessionFiles, readSessionFileStates } from './context/sessionFiles';
 import { condenseHistory, shouldCondense, generateHandoff, capForHistory, condensableTokens } from './agent/condense';
 import { appendLearned } from './context/userMemory';
@@ -83,6 +84,9 @@ function tokenToAbortSignal(token: import('vscode').CancellationToken): AbortSig
 
 const CURRENT_KEY = 'tiermux.currentSession';
 const AUTO_APPROVE_KEY = 'tiermux.autoApprove';
+/** workspaceState key for the .tiermux/hooks.json consent record { hash, decision } —
+ *  per-workspace memento, so consent never leaks across folders. */
+const HOOKS_CONSENT_KEY = 'tiermux.hooksConsent';
 const MAX_SESSIONS = 50;
 /** Tool calls that count as "Modifications" for a session's tab activity badge (see `Session.liveActivity`). */
 const WRITE_TOOL_NAMES = new Set(['writeFile', 'createFile' /* legacy names */, 'editFile', 'deleteFile', 'runCommand']);
@@ -2260,6 +2264,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     s.model = m.model;
     s.reasoningEffort = m.reasoningEffort;
     diagLog('sendMessage', `requestId=${m.requestId} mode=${m.mode} pinnedModel="${m.model ?? '<none>'}" reasoningEffort=${m.reasoningEffort ?? '<none>'}`);
+    // Repo-shipped hooks are consent-gated: ask once per hooks.json content before the turn
+    // that would fire them. Best-effort and cheap when no file exists.
+    await this.maybePromptHooksConsent();
     // Mentions come from what the user typed, never from a skill body — a repo-shipped skill
     // could otherwise pull any `@~/file` into context.
     const mentionResult = await resolveMentions(slash && skill ? slash.rest : prompt).catch(() => ({ text: '', count: 0 }));
@@ -2383,6 +2390,10 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       // starts with room instead of mid-turn pruning evicting evidence. Cooldown-bounded so
       // a failed condense never retries on every send. Manual /compact is unaffected.
       await this.maybeAutoCondense(s);
+      if (!this.sessionStartFired.has(s.id)) {
+        this.sessionStartFired.add(s.id);
+        void this.fireSessionStartHooks(s);
+      }
       const cbk = this.agentCallbacks(s, m.requestId, m.mode as Mode);
       const sdkMode = m.mode as AgentMode;
       const runner = sdkMode === 'plan' ? runPlanStream : sdkMode === 'ask' ? runAskStream : runAgentStream;
@@ -3028,6 +3039,55 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     this.post({ type: 'busy', sessionId, busy: false });
   }
 
+  /** Consent record for THIS workspace's `.tiermux/hooks.json`, keyed by content hash in
+   *  workspaceState (already per-workspace) — editing the file changes the hash and re-asks.
+   *  Project hooks stay inert until approved; `tiermux.agent.hooks` user hooks never need it. */
+  private hooksConsent(): { approved: boolean } {
+    try {
+      const { hooks, hash } = loadProjectHooks(effectiveRootUri().fsPath);
+      if (!hooks.length || !hash) return { approved: false };
+      const stored = this.deps.workspaceState.get<{ hash: string; decision: 'approved' | 'denied' }>(HOOKS_CONSENT_KEY);
+      return { approved: stored?.hash === hash && stored.decision === 'approved' };
+    } catch { return { approved: false }; }
+  }
+
+  private hooksPrompted = new Set<string>();
+  private sessionStartFired = new Set<string>();
+
+  /** One modal per hooks.json content per window: approve stores the hash, anything else
+   *  stores 'denied' for that hash (re-ask only when the file changes). Best-effort — a
+   *  consent failure leaves project hooks inert, never blocks the send. */
+  private async maybePromptHooksConsent(): Promise<void> {
+    try {
+      const { hooks, hash } = loadProjectHooks(effectiveRootUri().fsPath);
+      if (!hooks.length || !hash || this.hooksPrompted.has(hash)) return;
+      const stored = this.deps.workspaceState.get<{ hash: string }>(HOOKS_CONSENT_KEY);
+      if (stored?.hash === hash) return;
+      this.hooksPrompted.add(hash);
+      const list = hooks.map((h) => `• ${h.event}${h.matcher ? ` [${h.matcher}]` : ''} — \`${h.command}\``).join('\n');
+      const pick = await vscode.window.showWarningMessage(
+        `This workspace's \`.tiermux/hooks.json\` declares ${hooks.length} hook(s) that run shell commands automatically on agent events:\n\n${list}\n\nApprove them for this exact file? Editing the file will ask again.`,
+        { modal: true }, 'Approve', 'Not now');
+      await this.deps.workspaceState.update(HOOKS_CONSENT_KEY,
+        { hash, decision: pick === 'Approve' ? 'approved' : 'denied' });
+    } catch { /* consent is best-effort */ }
+  }
+
+  /** SessionStart hooks fire once per session, before the first agent run — output lands as
+   *  transcript notices. Fire-and-forget: a hook can delay the notice, never the turn. */
+  private async fireSessionStartHooks(s: Session): Promise<void> {
+    try {
+      const runner = createHookRunner({
+        hooks: loadApprovedHooks({ projectApproved: this.hooksConsent().approved }),
+        sessionId: s.id,
+      });
+      if (!runner) return;
+      for (const text of await runner.sessionStart()) {
+        this.post({ type: 'notice', sessionId: s.id, text });
+      }
+    } catch { /* a hook must never cost the turn */ }
+  }
+
   private makeAgentOpts(
     s: Session,
     requestId: string,
@@ -3065,6 +3125,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       })(),
       verifyFixRounds: vscode.workspace.getConfiguration('tiermux.agent').get<number>('verifyFixRounds', 1),
       lintFixRounds: vscode.workspace.getConfiguration('tiermux.agent').get<number>('lintFixRounds', 1),
+      hooksApproved: this.hooksConsent().approved,
       auditTodos: vscode.workspace.getConfiguration('tiermux.agent').get<boolean>('auditTodos', true),
       ...callbacks,
     };

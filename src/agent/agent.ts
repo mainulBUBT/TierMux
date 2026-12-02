@@ -95,6 +95,10 @@ export interface AgentOpts {
    *  `tiermux.agent.lintFixRounds`, threaded from host settings. 0 reports the findings
    *  without retrying; it never disables the gate itself (that is `lintCommand: 'off'`). */
   lintFixRounds?: number;
+  /** The host's consent verdict for THIS workspace's `.tiermux/hooks.json` hash — project
+   *  hooks fire only when true; user hooks (`tiermux.agent.hooks`) always may. Undefined is
+   *  treated as not-approved: hooks are opt-in, never default-on for a cloned repo. */
+  hooksApproved?: boolean;
   /** The task list this turn inherits (a Continue after a step-cap pause). Injected into the
    *  system prompt when anything is unfinished; the engine keeps it current from todoWrite. */
   todos?: TodoItem[];
