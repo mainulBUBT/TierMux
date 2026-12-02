@@ -147,13 +147,13 @@ export class BackgroundTaskRegistry {
     for (const t of this.tasks.values()) if (t.status === 'running') t.lastReadAt = now;
   }
 
-  stop(id: string): BackgroundTask | undefined {
+  stop(id: string, by = 'taskOutput'): BackgroundTask | undefined {
     const t = this.tasks.get(id);
     if (!t) return undefined;
     if (t.status === 'running') {
       if (t.child) killTree(t.child);
       t.status = 'killed';
-      t.note = 'Stopped by taskOutput.';
+      t.note = `Stopped by ${by}.`;
       console.log(`[tiermux] background ${id} stopped: ${t.command}`);
     }
     this.maybeStopSweeping();

@@ -267,6 +267,10 @@ export type InMessage =
   | { type: 'fetchCustomEndpointModels'; id: string }
   /** Webview asks the host to (re)fetch tips/announcements from the worker and push them back. */
   | { type: 'getAnnouncements' }
+  /** The /tasks popover asks for the viewed session's background-task list (taskRegistry). */
+  | { type: 'listBackgroundTasks' }
+  /** The /tasks popover kills one task; the host re-posts the refreshed list. */
+  | { type: 'stopBackgroundTask'; taskId: string }
   /** Mark announcements seen (clears the unseen dot). `ids` marks just those items — sent
    *  when a tip card is actually expanded, so the dot survives merely opening the page.
    *  Omitting `ids` marks everything ("Mark all read"). */
@@ -443,6 +447,9 @@ export type OutMessage =
   | { type: 'announcements'; items: AnnouncementItem[]; lastUpdated?: string; unseen: number; unseenIds: number[] }
   /** Open the Tips page (from the "new announcement" toast's View button). */
   | { type: 'openAnnouncements' }
+  /** Answer to listBackgroundTasks/stopBackgroundTask — the viewed session's registry rows.
+   *  `line` is the same one-line format /tasks prints; `status` drives the row's glyph. */
+  | { type: 'backgroundTasks'; sessionId: string; tasks: Array<{ id: string; command: string; status: 'running' | 'exited' | 'killed' | 'idle-timeout'; startedAt: number; note?: string }> }
   /** Live state of a first-class plan execution (see core/planRunner.ts). Posted after every
    *  step transition; `status: 'paused'` renders the Resume button in the webview. */
   | { type: 'planProgress'; sessionId: string; requestId: string; state: PlanRunState };

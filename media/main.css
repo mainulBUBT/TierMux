@@ -147,6 +147,70 @@ body {
    .turn children stack exactly as they did when .turn was a direct child of .thread. */
 .session-pane { display: flex; flex-direction: column; gap: 6px; }
 .session-pane.hidden { display: none; }
+/* Detach — a running turn collapses to a background-work card. The pane's messages hide but
+   keep streaming (the run is host-side, unaffected); only the viewed pane ever shows its card
+   because the others' panes are .hidden anyway. */
+.session-pane.detached > *:not(.detach-card) { display: none; }
+.detach-card { display: none; }
+.session-pane.detached .detach-card {
+  display: flex; align-items: center; gap: 10px;
+  margin: auto; max-width: 480px; width: 100%;
+  padding: 14px 16px; border-radius: var(--radius);
+  border: 1px solid var(--vscode-panel-border);
+  background: var(--vscode-editor-inactiveSelectionBackground, rgba(127,127,127,.12));
+}
+.detach-card-main { flex: 1 1 auto; min-width: 0; }
+.detach-card-title { font-size: 13px; font-weight: 600; }
+.detach-card-sub {
+  font-size: 12px; opacity: .75; margin-top: 2px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.detach-reattach {
+  flex: 0 0 auto; font-size: 12px; cursor: pointer; padding: 4px 12px; border-radius: 10px;
+  background: transparent; color: var(--vscode-foreground);
+  border: 1px solid var(--vscode-panel-border);
+}
+.detach-reattach:hover { background: var(--tm-hover-toolbar); }
+/* /tasks popover — floats above the input-wrap like .ac-pop, right-aligned under its button. */
+.tasks-pop {
+  position: absolute; right: 8px; bottom: calc(100% + 6px); z-index: 60;
+  width: 380px; max-width: calc(100% - 16px); max-height: 320px; overflow-y: auto;
+  display: flex; flex-direction: column; gap: 2px;
+  padding: 8px; border-radius: var(--radius);
+  border: 1px solid var(--vscode-panel-border);
+  background: var(--vscode-editorWidget-background, var(--vscode-sideBar-background));
+  box-shadow: 0 4px 16px rgba(0,0,0,.25);
+}
+.tasks-pop.hidden { display: none; }
+.tasks-pop-head { font-size: 11px; font-weight: 600; padding: 2px 4px 6px; opacity: .8; }
+.tasks-pop-empty { font-size: 12px; opacity: .65; padding: 6px 4px; line-height: 1.45; }
+.tasks-row {
+  display: flex; align-items: center; gap: 8px;
+  padding: 5px 6px; border-radius: 6px; font-size: 12px;
+}
+.tasks-row:hover { background: var(--tm-hover-toolbar); }
+.tasks-glyph { flex: 0 0 auto; width: 12px; text-align: center; }
+.tasks-running { color: var(--vscode-testing-iconPassed, #4ec9b0); }
+.tasks-exited { color: var(--vscode-foreground); opacity: .6; }
+.tasks-killed, .tasks-idle-timeout { color: var(--vscode-errorForeground, #f14c4c); opacity: .8; }
+.tasks-cmd {
+  flex: 1 1 auto; min-width: 0; font-family: var(--vscode-editor-font-family, monospace);
+  font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.tasks-state { flex: 0 0 auto; font-size: 11px; opacity: .65; white-space: nowrap; }
+.tasks-stop {
+  flex: 0 0 auto; font-size: 11px; cursor: pointer; padding: 1px 8px; border-radius: 8px;
+  background: transparent; color: var(--vscode-foreground);
+  border: 1px solid var(--vscode-panel-border);
+}
+.tasks-stop:hover { background: var(--tm-hover-toolbar); }
+.tasks-badge {
+  position: absolute; top: -4px; right: -4px;
+  min-width: 14px; height: 14px; padding: 0 3px; border-radius: 7px;
+  font-size: 9px; font-weight: 700; line-height: 14px; text-align: center;
+  background: var(--tm-accent); color: var(--vscode-button-foreground, #fff);
+}
+.icon-btn { position: relative; }
 /* Each turn groups a user command with its reply/replies. Bounding the turn is what
    makes the sticky .msg.user below actually work: a command pins at top only while you
    scroll THIS turn, then scrolls away so the next command takes over — instead of every

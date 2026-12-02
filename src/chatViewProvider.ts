@@ -1149,6 +1149,13 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       case 'requestConfig':
         await this.sendConfig();
         break;
+      case 'listBackgroundTasks':
+        this.postBackgroundTasks(this.current().id);
+        break;
+      case 'stopBackgroundTask':
+        taskRegistryFor(this.current().id).stop(m.taskId, 'the /tasks popover');
+        this.postBackgroundTasks(this.current().id);
+        break;
       case 'getAnnouncements':
         void this.fetchAnnouncements();
         break;
@@ -2160,6 +2167,15 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     }
   }
 
+  /** The /tasks popover's data feed — same registry /tasks reads, structured for rows. */
+  private postBackgroundTasks(sessionId: string): void {
+    const tasks = taskRegistryFor(sessionId).list().map((t) => ({
+      id: t.id, command: t.command, status: t.status, startedAt: t.startedAt,
+      ...(t.note ? { note: t.note } : {}),
+    }));
+    this.post({ type: 'backgroundTasks', sessionId, tasks });
+  }
+
   /** `/tasks` — the user-side view of the background-task registry (taskRegistry.ts). The
    *  model already has taskOutput {list,read,stop}; this is the same surface without spending
    *  a model call: `/tasks` lists this session's tasks, `/tasks stop <id>` kills one,
@@ -2172,13 +2188,13 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     const arg = rest.trim();
     const stopMatch = /^stop\s+(\S+)$/i.exec(arg);
     if (stopMatch) {
-      const t = registry.stop(stopMatch[1]);
+      const t = registry.stop(stopMatch[1], 'the user');
       reply(t ? `Stopped \`${t.id}\` — ${t.command}` : `No background task \`${stopMatch[1]}\` in this session.`);
       return;
     }
     if (/^stop-all$/i.test(arg)) {
       const running = registry.list().filter((t) => t.status === 'running');
-      for (const t of running) registry.stop(t.id);
+      for (const t of running) registry.stop(t.id, 'the user');
       reply(running.length
         ? `Stopped ${running.length} background task${running.length === 1 ? '' : 's'}.`
         : 'No running background tasks.');

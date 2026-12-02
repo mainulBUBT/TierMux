@@ -5,6 +5,23 @@ All notable changes to TierMux are documented here. The format is loosely
 
 ## [Unreleased]
 
+### Added — detach button + background-tasks popover (2026-12-02)
+
+- **Detach: a running turn collapses to a background-work card.** The new composer
+  button (minimize icon, visible only while the viewed session's turn runs) hides the
+  transcript and shows a card mirroring the live status line — verb, elapsed, tool-call
+  count — with a Reattach button. Pure view state: the run is host-side and keeps going,
+  finish notifications and session-switch toasts already cover the away case. On turn end
+  the card flips to "Finished — View result". Per-pane, so each session remembers its own
+  detach state across tab switches.
+- **/tasks popover: the session's background tasks, one click away.** A new toolbar button
+  (server icon + running-count badge) opens a popover listing this session's
+  `runCommand {"background":true}` tasks — command, status, age — with a Stop button per
+  running row. Fed by two new host messages (`listBackgroundTasks` /
+  `stopBackgroundTask` → `backgroundTasks`), always refetched on open and on turn end.
+  Same registry `/tasks` reads; stopping from the popover records "Stopped by the
+  /tasks popover." so the model sees who killed it.
+
 ### Fixed — QA hardening pass on the new gates (2026-12-02)
 
 - **Review gate threshold counted tool calls, not files.** `changedFilesFrom` keys on

@@ -79,6 +79,7 @@ import { handleToolStatus } from './handlers/toolStatus';
       <div class="new-models-bar hidden" id="plan-progress-bar"></div>
       <div class="changed-bar hidden" id="changed-bar"></div>
       <div class="input-wrap">
+        <div class="tasks-pop hidden" id="tasks-pop"></div>
         <div class="chips" id="chips"></div>
         <div id="ac-pop" class="ac-pop hidden"></div>
         <textarea id="input" placeholder="Ask anything about this workspace…" title="Enter to send · Shift+Enter for newline · @ for files · / for commands · /fix /tests /commit"></textarea>
@@ -94,6 +95,8 @@ import { handleToolStatus } from './handlers/toolStatus';
             <span id="ctx-chip" class="ctx-chip hidden" title="Context usage of the most recent request"></span>
             <button type="button" id="auto-btn" class="pill toggle-pill icon-only-sm" aria-pressed="false" aria-label="Auto-approve — run commands and apply edits without asking, for an uninterrupted flow. Dangerous commands (rm -rf, force push, sudo…) still ask. Off = review each step." data-tooltip="Auto-approve — run commands and edit files without asking first. Dangerous operations still confirm. Toggle on for an uninterrupted flow.">${ICON.zap}</button>
             <button class="icon-btn icon-btn-sm" id="btn-announcements" aria-label="Tips &amp; announcements" data-tooltip="Tips &amp; announcements">${ICON.info}<span class="an-dot hidden" id="an-dot"></span></button>
+            <button class="icon-btn icon-btn-sm" id="btn-tasks" aria-label="Background tasks" data-tooltip="Background tasks — servers and watchers the agent started">${ICON.server}<span class="tasks-badge hidden" id="tasks-badge"></span></button>
+            <button class="icon-btn icon-btn-sm hidden" id="btn-detach" aria-label="Detach — keep the agent working in the background" data-tooltip="Detach — the agent keeps working; this view collapses to a status card">${ICON.minimize2}</button>
             <button class="send-btn" id="btn-send" title="Send (Enter)">${ICON.send}</button>
           </div>
         </div>
@@ -122,7 +125,7 @@ import { handleToolStatus } from './handlers/toolStatus';
     thread.appendChild(el);
     // todoState/planState/busy live on the pane: the checklist bar above the composer is one
     // element for the viewed session, so a background session's todos must not overwrite it.
-    const p = { id, el, targets: new Map(), userTargets: new Map(), startTimes: new Map(), statusTimers: new Map(), currentTurn: null, todoState: null, planState: null, busy: false };
+    const p = { id, el, targets: new Map(), userTargets: new Map(), startTimes: new Map(), statusTimers: new Map(), currentTurn: null, todoState: null, planState: null, busy: false, detached: false, _detachTimer: null, bgTasks: [] };
     panes.set(id, p);
     return p;
   }
@@ -1796,6 +1799,155 @@ import { handleToolStatus } from './handlers/toolStatus';
     strip.hidden = strip.childElementCount === 0;
   }
 
+  // ---------- detach: collapse a running turn into a background-work card ----------
+  // Pure view state per pane — the run is host-side and unaffected. The card mirrors the live
+  // turn's own status line (verb + elapsed already ticking in .agent-status) so it costs no
+  // extra bookkeeping; finishing flips it to a "View result" state.
+  const detachCards = new Map(); // sessionId -> card element
+
+  function lastTurnTarget(p) {
+    const vals = [...p.targets.values()];
+    return vals.length ? vals[vals.length - 1] : null;
+  }
+
+  function ensureDetachCard(p) {
+    let card = detachCards.get(p.id);
+    if (card && card.isConnected) return card;
+    if (!card) {
+      card = document.createElement('div');
+      card.className = 'detach-card';
+      card.innerHTML = `<span class="agent-dots"><span></span><span></span><span></span></span>
+        <div class="detach-card-main"><div class="detach-card-title"></div><div class="detach-card-sub"></div></div>
+        <button type="button" class="detach-reattach"></button>`;
+      card.querySelector('.detach-reattach').addEventListener('click', () => setPaneDetached(p, false));
+      detachCards.set(p.id, card);
+    }
+    // A transcript rebuild (revert-to-here) wipes pane children — re-attach the card.
+    if (!card.isConnected) p.el.appendChild(card);
+    return card;
+  }
+
+  function updateDetachCard(p) {
+    if (!p.detached) return;
+    const card = ensureDetachCard(p);
+    const t = lastTurnTarget(p);
+    const title = card.querySelector('.detach-card-title');
+    const sub = card.querySelector('.detach-card-sub');
+    const btn = card.querySelector('.detach-reattach');
+    if (p.busy) {
+      title.textContent = 'Working in background';
+      const label = t?.statusLabel?.textContent?.trim();
+      const elapsed = t?.statusElapsed?.textContent;
+      sub.textContent = [label, elapsed].filter(Boolean).join(' · ') || 'the agent is still working';
+      btn.textContent = 'Reattach';
+    } else {
+      title.textContent = 'Finished';
+      const secs = t?.startedAt ? Math.max(0, Math.round((Date.now() - t.startedAt) / 1000)) : null;
+      sub.textContent = secs != null ? `Done in ${fmtDuration(secs)} — the full transcript is one click away` : 'Done — the full transcript is one click away';
+      btn.textContent = 'View result';
+      if (p._detachTimer) { clearInterval(p._detachTimer); p._detachTimer = null; }
+    }
+  }
+
+  function setPaneDetached(p, on) {
+    if (!p || p.detached === on) { updateDetachButton(); return; }
+    p.detached = on;
+    p.el.classList.toggle('detached', on);
+    if (on) {
+      ensureDetachCard(p);
+      if (!p._detachTimer) p._detachTimer = setInterval(() => updateDetachCard(p), 500);
+      updateDetachCard(p);
+    } else {
+      if (p._detachTimer) { clearInterval(p._detachTimer); p._detachTimer = null; }
+      if (p.id === viewedSessionId) scrollDown();
+    }
+    updateDetachButton();
+  }
+
+  /** The detach button mirrors the VIEWED pane only — a background session's busy flip must
+   *  not surface it (same rule the composer Stop button follows). */
+  function updateDetachButton() {
+    const btn = $('#btn-detach');
+    if (!btn) return;
+    const p = viewedSessionId ? panes.get(viewedSessionId) : null;
+    btn.classList.toggle('hidden', !(p && p.busy && !p.detached));
+  }
+
+  // ---------- /tasks popover: the viewed session's background tasks, host-fed ----------
+  const tasksPop = $('#tasks-pop');
+  let tasksPopOpen = false;
+  let bgTasks = []; // last 'backgroundTasks' payload for the viewed session
+
+  function taskAge(t, now) {
+    const s = Math.max(0, Math.round((now - t.startedAt) / 1000));
+    if (s < 60) return `${s}s`;
+    if (s < 3600) return `${Math.floor(s / 60)}m`;
+    return `${Math.floor(s / 3600)}h`;
+  }
+
+  function renderTasksPop() {
+    if (!tasksPop) return;
+    tasksPop.innerHTML = '';
+    const head = document.createElement('div');
+    head.className = 'tasks-pop-head';
+    head.textContent = 'Background tasks';
+    tasksPop.appendChild(head);
+    if (!bgTasks.length) {
+      const empty = document.createElement('div');
+      empty.className = 'tasks-pop-empty';
+      empty.textContent = 'None yet — the agent starts them with runCommand {"background":true} (dev servers, watchers, long builds). `/tasks` lists them too.';
+      tasksPop.appendChild(empty);
+      return;
+    }
+    const now = Date.now();
+    for (const t of bgTasks) {
+      const row = document.createElement('div');
+      row.className = 'tasks-row';
+      const glyph = t.status === 'running' ? '●' : t.status === 'exited' ? '✓' : '✕';
+      const state = t.status === 'running'
+        ? `running ${taskAge(t, now)}`
+        : `${t.status}${t.note ? ` — ${t.note}` : ''}`;
+      const g = document.createElement('span');
+      g.className = `tasks-glyph tasks-${t.status}`;
+      g.textContent = glyph;
+      const cmd = document.createElement('span');
+      cmd.className = 'tasks-cmd';
+      cmd.textContent = t.command;
+      cmd.title = t.command;
+      const st = document.createElement('span');
+      st.className = 'tasks-state';
+      st.textContent = state;
+      row.append(g, cmd, st);
+      if (t.status === 'running') {
+        const stop = document.createElement('button');
+        stop.type = 'button';
+        stop.className = 'tasks-stop';
+        stop.textContent = 'Stop';
+        stop.title = `Kill ${t.id}`;
+        stop.addEventListener('click', (e) => { e.stopPropagation(); send({ type: 'stopBackgroundTask', taskId: t.id }); });
+        row.appendChild(stop);
+      }
+      tasksPop.appendChild(row);
+    }
+  }
+
+  function updateTasksBadge() {
+    const badge = $('#tasks-badge');
+    if (!badge) return;
+    const running = bgTasks.filter((t) => t.status === 'running').length;
+    badge.textContent = running > 9 ? '9+' : String(running);
+    badge.classList.toggle('hidden', running === 0);
+  }
+
+  function setTasksPop(open) {
+    tasksPopOpen = open;
+    if (tasksPop) tasksPop.classList.toggle('hidden', !open);
+    if (open) {
+      renderTasksPop();
+      send({ type: 'listBackgroundTasks' }); // always fresh — tasks spawn/exit mid-turn
+    }
+  }
+
   function updateSendEnabled() {
     const sb = $('#btn-send');
     paintSendButton();
@@ -1841,6 +1993,14 @@ import { handleToolStatus } from './handlers/toolStatus';
 
   $('#btn-attach').addEventListener('click', () => send({ type: 'attachFromWorkspace' }));
   $('#btn-announcements').addEventListener('click', () => toggleAnnouncements());
+  $('#btn-detach').addEventListener('click', () => {
+    const p = viewedSessionId ? panes.get(viewedSessionId) : null;
+    if (p) setPaneDetached(p, true);
+  });
+  $('#btn-tasks').addEventListener('click', (e) => { e.stopPropagation(); setTasksPop(!tasksPopOpen); });
+  document.addEventListener('click', (e) => {
+    if (tasksPopOpen && !e.target.closest('#tasks-pop') && !e.target.closest('#btn-tasks')) setTasksPop(false);
+  });
   // The picker popovers close themselves (ui/primitives/Popover owns click-away, Escape,
   // window blur and tab-hide); only the @// autocomplete popup is closed by hand here.
   window.addEventListener('blur', () => { closeAc(); });
@@ -4635,7 +4795,27 @@ import { handleToolStatus } from './handlers/toolStatus';
           if (mm.role === 'assistant' && mm.workReport) { updateContextChip(mm.workReport); break; }
         }
         loadComposer(viewedSessionId); // restore the entering session's draft/settings
+        // Per-view chrome follows the pane just entered: detach button (its busy state may
+        // differ per session), tasks badge (cached rows), and a fresh task fetch.
+        const entered = panes.get(viewedSessionId);
+        bgTasks = entered?.bgTasks ?? [];
+        updateTasksBadge();
+        updateDetachButton();
+        if (entered?.detached) { ensureDetachCard(entered); updateDetachCard(entered); }
+        send({ type: 'listBackgroundTasks' });
         scrollDown();
+        break;
+      }
+      case 'backgroundTasks': {
+        // Host-fed rows for one session's registry — store on the pane, render only when it's
+        // the viewed one (the request always targets current(), but a switch can interleave).
+        const tp = msg.sessionId ? panes.get(msg.sessionId) : null;
+        if (tp) tp.bgTasks = msg.tasks || [];
+        if (msg.sessionId === viewedSessionId || !msg.sessionId) {
+          bgTasks = msg.tasks || [];
+          renderTasksPop();
+          updateTasksBadge();
+        }
         break;
       }
       case 'sessionList': {
@@ -5284,6 +5464,15 @@ import { handleToolStatus } from './handlers/toolStatus';
         // The composer's Send/Stop button is singular (one composer for the viewed session)
         // — a background session's busy flip must not touch it.
         if (msg.sessionId) { const p = panes.get(msg.sessionId); if (p) p.busy = msg.busy; }
+        // A detached pane's card mirrors the live status line — keep it ticking while the turn
+        // runs, flip it to "Finished" when busy drops (a queued next turn re-arms the timer).
+        const bp = msg.sessionId ? panes.get(msg.sessionId) : activePaneObj;
+        if (bp?.detached) {
+          if (msg.busy && !bp._detachTimer) bp._detachTimer = setInterval(() => updateDetachCard(bp), 500);
+          updateDetachCard(bp);
+        }
+        if (!msg.busy && (!msg.sessionId || msg.sessionId === viewedSessionId)) send({ type: 'listBackgroundTasks' }); // a turn may have spawned/killed tasks
+        updateDetachButton();
         if (!msg.sessionId || msg.sessionId === viewedSessionId) {
           busy = msg.busy;
           // AI Elements' PromptInput submit cycles submitted → streaming → idle. `busy` alone
