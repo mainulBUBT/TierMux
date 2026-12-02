@@ -1947,11 +1947,14 @@ import { handleToolStatus } from './handlers/toolStatus';
     badge.classList.toggle('hidden', running === 0);
   }
 
+  let tasksPopTimer = null; // re-renders ages ("running 3m") while the popover is open
   function setTasksPop(open) {
     tasksPopOpen = open;
+    if (tasksPopTimer) { clearInterval(tasksPopTimer); tasksPopTimer = null; }
     if (tasksPop) tasksPop.classList.toggle('hidden', !open);
     if (open) {
       renderTasksPop();
+      tasksPopTimer = setInterval(renderTasksPop, 5000); // ages tick without a refetch
       send({ type: 'listBackgroundTasks' }); // always fresh — tasks spawn/exit mid-turn
     }
   }

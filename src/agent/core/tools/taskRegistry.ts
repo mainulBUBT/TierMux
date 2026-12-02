@@ -59,6 +59,18 @@ export class BackgroundTaskRegistry {
   private tasks = new Map<string, BackgroundTask>();
   private seq = 0;
   private sweepTimer: ReturnType<typeof setInterval> | undefined;
+  private listeners = new Set<() => void>();
+
+  /** Subscribe to task-list mutations (spawn/exit/stop/kill) — returns unsubscribe. The UI
+   *  badge listens so a mid-turn spawn shows immediately instead of waiting for turn end. */
+  onChange(fn: () => void): () => void {
+    this.listeners.add(fn);
+    return () => { this.listeners.delete(fn); };
+  }
+
+  private changed(): void {
+    for (const fn of this.listeners) { try { fn(); } catch { /* a bad listener must not break the registry */ } }
+  }
 
   constructor(
     private now: () => number = Date.now,
@@ -90,6 +102,7 @@ export class BackgroundTaskRegistry {
       task.status = 'exited';
       task.note = `spawn failed: ${e instanceof Error ? e.message : String(e)}`;
       this.tasks.set(id, task);
+      this.changed();
       return { task };
     }
     const append = (d: Buffer): void => {
@@ -106,15 +119,16 @@ export class BackgroundTaskRegistry {
     task.child.stdout?.on('data', append);
     task.child.stderr?.on('data', append);
     task.child.on('error', (e) => {
-      if (task.status === 'running') { task.status = 'exited'; task.note = `spawn failed: ${e.message}`; }
+      if (task.status === 'running') { task.status = 'exited'; task.note = `spawn failed: ${e.message}`; this.changed(); }
     });
     task.child.on('close', (code) => {
       task.exitCode = code;
-      if (task.status === 'running') task.status = 'exited';
+      if (task.status === 'running') { task.status = 'exited'; this.changed(); }
       this.maybeStopSweeping();
     });
     this.tasks.set(id, task);
     this.ensureSweeping();
+    this.changed();
     console.log(`[tiermux] background ${id} started (session ${opts.sessionId ?? '-'}): ${command}`);
     return { task };
   }
@@ -155,6 +169,7 @@ export class BackgroundTaskRegistry {
       t.status = 'killed';
       t.note = `Stopped by ${by}.`;
       console.log(`[tiermux] background ${id} stopped: ${t.command}`);
+      this.changed();
     }
     this.maybeStopSweeping();
     return t;
@@ -172,18 +187,22 @@ export class BackgroundTaskRegistry {
       t.status = 'idle-timeout';
       t.note = `Idle ${ageMs(lastActive, now)} (no output, no reads) — killed to free a background slot.`;
       console.log(`[tiermux] background ${t.id} idle-timeout: ${t.command}`);
+      this.changed();
     }
     this.maybeStopSweeping();
   }
 
   killAll(): void {
+    let killed = false;
     for (const t of this.tasks.values()) {
       if (t.status === 'running') {
         if (t.child) killTree(t.child);
         t.status = 'killed';
         t.note = 'Killed at shutdown.';
+        killed = true;
       }
     }
+    if (killed) this.changed();
     this.maybeStopSweeping();
   }
 

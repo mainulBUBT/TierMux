@@ -539,6 +539,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
    *  ~50 existing call sites. Outside dispatch (run callbacks, toasts) the store is empty and
    *  reads fall back to the sidebar's viewedSessionId. */
   private viewAls = new AsyncLocalStorage<{ sessionId: string }>();
+  /** Sessions whose task registry already has a UI push subscription (realtime badge). */
+  private taskWatch = new Set<string>();
   private mcpRegistry?: McpRegistryItem[];
   private mcpStartRequested = false;
   /** Concurrency cap state: sessions with a live agent run + the FIFO of waiting starts. */
@@ -1189,6 +1191,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     this.sessions.delete(id);
     this.statusOf.delete(id);
     this.store.remove(id);
+    this.taskWatch.delete(id); // its registry died with killSessionTasks above
     // EVERY view watching the deleted session must move — the sidebar and any pop-outs.
     const watchers: Array<PanelEntry | undefined> = [];
     if (this.viewedSessionId === id) watchers.push(undefined);
@@ -2326,6 +2329,16 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     this.post({ type: 'backgroundTasks', sessionId, tasks });
   }
 
+  /** Push backgroundTasks to the webview whenever this session's registry mutates — spawn,
+   *  exit, stop, idle-kill — so the toolbar badge/popover update mid-turn, not just at
+   *  turn end. Subscribed once per session from makeAgentOpts (every run type funnels
+   *  through it); the registry dies with the session so no unsubscribe is needed. */
+  private watchTasks(sessionId: string): void {
+    if (this.taskWatch.has(sessionId)) return;
+    this.taskWatch.add(sessionId);
+    taskRegistryFor(sessionId).onChange(() => this.postBackgroundTasks(sessionId));
+  }
+
   /** `/tasks` — the user-side view of the background-task registry (taskRegistry.ts). The
    *  model already has taskOutput {list,read,stop}; this is the same surface without spending
    *  a model call: `/tasks` lists this session's tasks, `/tasks stop <id>` kills one,
@@ -3263,6 +3276,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     pinnedModel?: string,
     excludeModels?: string[],
   ): AgentOpts {
+    this.watchTasks(s.id); // realtime badge: registry mutations push backgroundTasks live
     return {
       messages: s.history,
       mode,

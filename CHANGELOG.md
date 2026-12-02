@@ -24,6 +24,11 @@ All notable changes to TierMux are documented here. The format is loosely
   inline transcript. Toasts and approval notices respect "viewed in ANY window";
   deleting a session re-homes every view watching it; panel titles track each view's
   own session. `retainContextWhenHidden` keeps runs alive while the tab is hidden.
+- **/tasks badge and popover now update in realtime.** The registry gained an
+  `onChange` hook fired on every mutation — spawn, exit, stop, idle-kill — and the
+  provider subscribes per session from `makeAgentOpts`, pushing `backgroundTasks`
+  mid-turn instead of only at turn end or popover open. The popover's age labels
+  ("running 3m") also tick every 5s while open.
 - **/tasks popover: the session's background tasks, one click away.** A new toolbar button
   (server icon + running-count badge) opens a popover listing this session's
   `runCommand {"background":true}` tasks — command, status, age — with a Stop button per
