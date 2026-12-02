@@ -1610,6 +1610,87 @@ async function main() {
       out.workReport === undefined, JSON.stringify(out.workReport));
   }
 
+  // ── Scenario 28e: the LINT GATE — per-edit linter, bounded fix rounds ────────
+  // Same mechanical family as the verify gate (invariant 8): the linter's exit code on the
+  // files the turn touched is the trigger; 'off' disables; no linter ⇒ silence.
+  {
+    const ws = makeWorkspace();
+    const g = globalThis as { __tiermuxTestConfig?: Record<string, unknown> };
+    const prev = g.__tiermuxTestConfig;
+    g.__tiermuxTestConfig = { ...(prev ?? {}), lintCommand: 'node -e "process.exit(0)"' };
+    let out: AgentResult;
+    try {
+      const model = createMockModel([
+        { toolCalls: [{ toolName: 'editFile', input: { path: 'foo.txt', search: 'hello', replace: 'linted' } }] },
+        { text: 'edited' },
+      ], 's28e');
+      out = await runWithWorkspaceRoot(ws.root, () => engineTurn(model, engineOpts({
+        messages: [{ role: 'user', content: 'edit foo.txt' }],
+        mode: 'agent',
+        autoApprove: true,
+      })));
+    } finally {
+      g.__tiermuxTestConfig = prev;
+    }
+    ok('28e. a clean lint pass is reported', out.lintOutcome === 'passed', `lintOutcome=${out.lintOutcome}`);
+    ok('28e. the report carries the lint record', out.workReport?.lintOutcome === 'passed' && out.workReport?.lintCmd?.includes('process.exit(0)'),
+      JSON.stringify({ o: out.workReport?.lintOutcome, c: out.workReport?.lintCmd }));
+  }
+
+  // ── Scenario 28f: a FAILING lint command drives BOUNDED fix rounds ──────────
+  {
+    const ws = makeWorkspace();
+    const g = globalThis as { __tiermuxTestConfig?: Record<string, unknown> };
+    const prev = g.__tiermuxTestConfig;
+    g.__tiermuxTestConfig = { ...(prev ?? {}), lintCommand: 'node -e "process.exit(1)"' };
+    let out: AgentResult;
+    let model!: ReturnType<typeof createMockModel>;
+    try {
+      model = createMockModel([
+        { toolCalls: [{ toolName: 'editFile', input: { path: 'foo.txt', search: 'hello', replace: 'lintfail' } }] },
+        { text: 'edited' },
+        { text: 'attempted lint fix 1' },
+        { text: 'attempted lint fix 2' },
+      ], 's28f');
+      out = await runWithWorkspaceRoot(ws.root, () => engineTurn(model, engineOpts({
+        messages: [{ role: 'user', content: 'edit foo.txt' }],
+        mode: 'agent',
+        autoApprove: true,
+        lintFixRounds: 2,
+      })));
+    } finally {
+      g.__tiermuxTestConfig = prev;
+    }
+    ok('28f. persistent lint findings are reported as failed', out.lintOutcome === 'failed', `lintOutcome=${out.lintOutcome}`);
+    ok('28f. the fix rounds are BOUNDED by the setting', out.workReport?.lintRounds === 2, String(out.workReport?.lintRounds));
+    ok('28f. the agent owned the recheck (2 + 2 lint rounds = 4 model calls)',
+      model.calls.length === 4, `calls=${model.calls.length}`);
+    ok('28f. the turn summary survives the lint rounds', out.text.startsWith('edited'), JSON.stringify(out.text));
+  }
+
+  // ── Scenario 28g: lintCommand 'off' and no-lintable-files both stay silent ──
+  {
+    const ws = makeWorkspace();
+    const g = globalThis as { __tiermuxTestConfig?: Record<string, unknown> };
+    const prev = g.__tiermuxTestConfig;
+    g.__tiermuxTestConfig = { ...(prev ?? {}), lintCommand: 'off' };
+    let out: AgentResult;
+    try {
+      const model = createMockModel([
+        { toolCalls: [{ toolName: 'editFile', input: { path: 'foo.txt', search: 'hello', replace: 'off' } }] },
+        { text: 'edited' },
+      ], 's28g');
+      out = await runWithWorkspaceRoot(ws.root, () => engineTurn(model, engineOpts({
+        messages: [{ role: 'user', content: 'edit foo.txt' }],
+        mode: 'agent',
+        autoApprove: true,
+      })));
+    } finally {
+      g.__tiermuxTestConfig = prev;
+    }
+    ok('28g. lintCommand "off" disables the gate', out.lintOutcome === undefined, String(out.lintOutcome));
+  }
+
   // ── Scenario 29: `commandApproval: "never"` DISABLES the shell ───────────────
   // package.json says "Disable terminal command execution entirely"; policyFromSettings used to
   // fold it into full-auto, so the setting that switches the shell OFF auto-approved every

@@ -50,6 +50,12 @@ export interface WorkReportData {
   verifyAvailable?: boolean;
   verifyCmd?: string;
   auditOutcome?: 'verified' | 'incomplete';
+  /** Per-edit lint gate outcome — present only when a linter actually ran on the changed
+   *  files. Persisted for the record; the card stays silent either way (same philosophy as
+   *  the verify gate: success is expected, failure is the agent's closing sentence). */
+  lintOutcome?: 'passed' | 'failed';
+  lintCmd?: string;
+  lintRounds?: number;
   fixRounds: number;
   changedFiles: WorkReportChangedFile[];
   toolTally: WorkReportToolCount[];

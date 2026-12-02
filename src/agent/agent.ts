@@ -52,6 +52,10 @@ export interface AgentResult {
    *  rounds); 'failed' — non-zero even after `agent.verifyFixRounds`; 'unverified' — files were
    *  mutated but no verify command produced a signal. Undefined — no mutation. */
   verifyOutcome?: 'passed' | 'failed' | 'unverified';
+  /** End-of-turn lint gate: 'passed' — the detected linter exited 0 on the files this turn
+   *  touched (possibly after fix rounds); 'failed' — non-zero even after `agent.lintFixRounds`.
+   *  Undefined — no linter detected, no lintable files changed, or no signal. */
+  lintOutcome?: 'passed' | 'failed';
   /** Structured end-of-turn report, emitted for turns that changed files; the host persists it
    *  and the webview renders the ResultCard from it. */
   workReport?: import('../shared/workReport').WorkReportData;
@@ -87,6 +91,10 @@ export interface AgentOpts {
   /** Check declared-complete todos against the workspace before the turn ends — mirrors
    *  `tiermux.agent.auditTodos`. */
   auditTodos?: boolean;
+  /** Fix-and-recheck rounds after the end-of-turn lint command fails — mirrors
+   *  `tiermux.agent.lintFixRounds`, threaded from host settings. 0 reports the findings
+   *  without retrying; it never disables the gate itself (that is `lintCommand: 'off'`). */
+  lintFixRounds?: number;
   /** The task list this turn inherits (a Continue after a step-cap pause). Injected into the
    *  system prompt when anything is unfinished; the engine keeps it current from todoWrite. */
   todos?: TodoItem[];

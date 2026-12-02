@@ -15,7 +15,7 @@ import { PRODUCT_NAME } from './shared/branding';
 import { SETTINGS_META, defaultForSetting } from './settingsMeta';
 import { AllModelsFailedError } from './router/errors';
 import { routeOnceOrUndefined, utilityModelPreference } from './agent/core/routeOnce';
-import { killSessionTasks } from './agent/core/tools/taskRegistry';
+import { killSessionTasks, taskRegistryFor, formatTaskLine } from './agent/core/tools/taskRegistry';
 import { peekTopModel, rationaleForServed, type SelectionRationale as PickerRationale } from './router/picker';
 import type { McpManager } from './mcp/mcpManager';
 import { CheckpointManager, type SerializedCheckpoint } from './edits/checkpoints';
@@ -2156,6 +2156,45 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     }
   }
 
+  /** `/tasks` — the user-side view of the background-task registry (taskRegistry.ts). The
+   *  model already has taskOutput {list,read,stop}; this is the same surface without spending
+   *  a model call: `/tasks` lists this session's tasks, `/tasks stop <id>` kills one,
+   *  `/tasks stop-all` kills every running one. */
+  private postTasks(sessionId: string, rest: string, requestId: string): void {
+    const reply = (text: string): void => {
+      this.post({ type: 'assistantMessage', sessionId, requestId, text });
+    };
+    const registry = taskRegistryFor(sessionId);
+    const arg = rest.trim();
+    const stopMatch = /^stop\s+(\S+)$/i.exec(arg);
+    if (stopMatch) {
+      const t = registry.stop(stopMatch[1]);
+      reply(t ? `Stopped \`${t.id}\` — ${t.command}` : `No background task \`${stopMatch[1]}\` in this session.`);
+      return;
+    }
+    if (/^stop-all$/i.test(arg)) {
+      const running = registry.list().filter((t) => t.status === 'running');
+      for (const t of running) registry.stop(t.id);
+      reply(running.length
+        ? `Stopped ${running.length} background task${running.length === 1 ? '' : 's'}.`
+        : 'No running background tasks.');
+      return;
+    }
+    if (arg) {
+      reply('Usage: `/tasks` lists background tasks · `/tasks stop <id>` kills one · `/tasks stop-all` kills all running.');
+      return;
+    }
+    const tasks = registry.list();
+    if (!tasks.length) {
+      reply('No background tasks in this session. The agent starts them with `runCommand {"background":true}` (dev servers, watchers, long builds).');
+      return;
+    }
+    const now = Date.now();
+    const running = tasks.filter((t) => t.status === 'running').length;
+    const lines = tasks.map((t) => `- ${formatTaskLine(t, now)}`);
+    reply(`**Background tasks** — ${running} running, ${tasks.length} total:\n\n${lines.join('\n')}\n\nStop one: \`/tasks stop <id>\` · all: \`/tasks stop-all\``);
+  }
+
   /** The next message sent while this session's turn was running, now that it has settled. */
   private drainQueued(s: Session): void {
     const next = s.queuedSends?.shift();
@@ -2202,6 +2241,11 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     }
     if (slash?.name === 'explore') {
       await this.runExplore(m, slash.rest, target);
+      return;
+    }
+    if (slash?.name === 'tasks') {
+      const s = target ?? this.current();
+      this.postTasks(s.id, slash.rest, m.requestId);
       return;
     }
     let prompt = m.text;
@@ -3020,6 +3064,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         return i?.workspaceFolderValue ?? i?.workspaceValue ?? i?.globalValue;
       })(),
       verifyFixRounds: vscode.workspace.getConfiguration('tiermux.agent').get<number>('verifyFixRounds', 1),
+      lintFixRounds: vscode.workspace.getConfiguration('tiermux.agent').get<number>('lintFixRounds', 1),
       auditTodos: vscode.workspace.getConfiguration('tiermux.agent').get<boolean>('auditTodos', true),
       ...callbacks,
     };

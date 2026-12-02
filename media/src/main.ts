@@ -347,6 +347,7 @@ import { handleToolStatus } from './handlers/toolStatus';
   const BUILTIN_SLASH_COMMANDS = [
     { name: 'commit', detail: 'Generate a commit message from staged changes' },
     { name: 'grep', detail: 'Search file contents across the workspace' },
+    { name: 'tasks', detail: 'List background tasks; /tasks stop <id> or stop-all' },
   ];
   function getSlashCommands() {
     const dynamic = (state.skills && state.skills.length) ? state.skills : FALLBACK_SKILL_COMMANDS;

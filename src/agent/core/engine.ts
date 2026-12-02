@@ -22,6 +22,7 @@ import { getMcpManager } from './tools/mcp/manager';
 import { makeRepairViaModelSelfCorrection } from './repair';
 import { compactIfNeeded, ageToolOutputs } from './compact';
 import { resolveVerifyCommand, runVerifyCommand } from './tools/workspace/verifyCommand';
+import { resolveLintCommand, runLintCommand } from './tools/workspace/lintCommand';
 import { capMiddle } from './tools/capOutput';
 import { resolvePolicy, policyFromSettings } from '../../permissions/policy';
 import { recordOutcome, findCatalogModel, peekTopModel } from '../../router/picker';
@@ -274,6 +275,11 @@ const DEFAULT_AUDIT_TODOS = true;
  *  2 → 1 on 2026-09-06: each round is a full model call over the whole transcript, and on free
  *  tiers a second one rarely fixed what the first did not — it just doubled the wait. */
 const DEFAULT_VERIFY_FIX_ROUNDS = 1;
+
+/** Fix-and-recheck rounds after the per-edit lint command fails — same bounded shape as the
+ *  verify gate's, one notch tighter: a linter's findings are cheaper to fix but also more
+ *  often stylistic, so the default stays at one round. `tiermux.agent.lintFixRounds` overrides. */
+const DEFAULT_LINT_FIX_ROUNDS = 1;
 
 /** Identical failing tool call this many times IN A ROW ⇒ not progressing. Three, not two: one
  *  legitimate retry after a re-read is still a decision; a third identical failure is not. */
@@ -1233,6 +1239,53 @@ export async function runTurn(_router: unknown, opts: AgentOpts): Promise<AgentR
     }
   }
 
+  // ── LINT GATE — the same mechanical family as the verify gate (invariant 8): a linter's
+  // exit code on the files THIS turn touched is the trigger, never answer quality; bounded
+  // fix rounds; a linter that cannot run is "no signal", never a failure. Runs AFTER the audit
+  // gate so verify-fix and audit-fix edits are linted too — changedFilesFrom is recomputed on
+  // the accumulated transcript, which already holds every pass's tool calls.
+  let lintOutcome: AgentResult['lintOutcome'];
+  let lintCmd: string | undefined;
+  let lintRounds = 0;
+  if (opts.mode === 'agent' && !opts.abortSignal?.aborted && !stuckSignature && !askDismissed && !providerCut()) {
+    const lint = resolveLintCommand(changedFilesFrom(toChatMessages(outcome.responseMessages)));
+    if (lint) {
+      lintCmd = lint.command;
+      const maxLintRounds = Math.max(0, opts.lintFixRounds ?? DEFAULT_LINT_FIX_ROUNDS);
+      let run = await runLintCommand(lint.command, opts.abortSignal);
+      diagLog('engine.lint', `${lint.files.length} file(s) via \`${lint.command}\` → ${run.ok === null ? 'no signal' : run.ok ? 'clean' : 'FAILED'}`);
+      while (run.ok === false && lintRounds < maxLintRounds && !opts.abortSignal?.aborted) {
+        lintRounds++;
+        diagLog('engine.lintFix', `round ${lintRounds}/${maxLintRounds} — feeding the findings back`);
+        const beforeLintFix = outcome.text;
+        try {
+          await runPass([
+            ...modelMessages,
+            ...outcome.responseMessages,
+            {
+              role: 'user',
+              // Same TRY FIRST, EXPLAIN LAST shape as the verify-fix round: only the final
+              // round asks for the one-sentence verdict (see the comment there, 2026-09-17).
+              content: lintRounds < maxLintRounds
+                ? `The linter reported problems in files you changed. Fix them, then stop — `
+                  + 'it is re-run automatically. Do not revert your work, do not re-run the command yourself, '
+                  + `and do not explain the findings yet.\n\nOutput:\n${capMiddle(run.output, 6_000)}`
+                : `The linter still reports problems and this is the last attempt. If you can fix them, do so. `
+                  + 'Otherwise reply with ONE sentence saying why they remain — no preamble, no restating what you changed, '
+                  + `no advice. Do not revert your work and do not re-run the command yourself.\n\nOutput:\n${capMiddle(run.output, 6_000)}`,
+            },
+          ]).consumeStream({ onError: passError('lintFix') }).then(settleUnsettled, (e: unknown) => { settleUnsettled(); throw e; });
+        } catch {
+          break; // a failed lint round must not lose the turn's real work
+        }
+        keepSummary(beforeLintFix);
+        run = await runLintCommand(lint.command, opts.abortSignal);
+        diagLog('engine.lint', `after fix round ${lintRounds}: ${run.ok === null ? 'no signal' : run.ok ? 'clean' : 'still failing'}`);
+      }
+      lintOutcome = run.ok === true ? 'passed' : run.ok === false ? 'failed' : undefined;
+    }
+  }
+
   const workMessages = toChatMessages(outcome.responseMessages);
   // A turn cut by the step cap or by no-progress is NOT finished: `paused` shows the Continue
   // button and stopReason names the stop. `stuck` outranks `budget` (the more specific fact).
@@ -1252,6 +1305,7 @@ export async function runTurn(_router: unknown, opts: AgentOpts): Promise<AgentR
     ...(verifyCmd ? { verifyCmd } : {}),
     fixRounds,
     ...(auditOutcome ? { auditOutcome } : {}),
+    ...(lintOutcome ? { lintOutcome, ...(lintCmd ? { lintCmd } : {}), ...(lintRounds ? { lintRounds } : {}) } : {}),
     changedFiles: changedFiles.map((f) => ({
       path: f.path,
       status: (f.status === 'created' ? 'A' : f.status === 'deleted' ? 'D' : 'M') as 'A' | 'M' | 'D',
@@ -1290,6 +1344,7 @@ export async function runTurn(_router: unknown, opts: AgentOpts): Promise<AgentR
     changedFiles,
     ...(verifyOutcome ? { verifyOutcome } : {}),
     ...(auditOutcome ? { auditOutcome } : {}),
+    ...(lintOutcome ? { lintOutcome } : {}),
     ...(workReport ? { workReport } : {}),
     ...(stopReason ? { stopReason, paused: true } : {}),
     ...(proposedPlan ? { plan: proposedPlan } : {}),

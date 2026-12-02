@@ -5,6 +5,30 @@ All notable changes to TierMux are documented here. The format is loosely
 
 ## [Unreleased]
 
+### Added — per-edit lint gate (2026-12-02)
+
+- **The project's own linter now runs on just the files a turn touched.** The verify gate
+  proves the project still works; the new lint gate (`src/agent/core/tools/workspace/lintCommand.ts`)
+  proves the edited files still pass the project's linter — the aider-style check TierMux was
+  missing. Detection is manifest-driven and silent when nothing honest exists: eslint and biome
+  for JS/TS (config AND installed bin both required — eslint without a config can only fail),
+  `pint --test` for Laravel PHP, `ruff check` for Python, `rubocop` for Ruby. Every detected
+  command is check-only by construction — never a formatter in fix mode, so a reformat cannot
+  exit non-zero and loop the fix rounds forever.
+- A non-zero exit feeds the findings back for up to `tiermux.agent.lintFixRounds` (default 1,
+  0 = report without retrying) same-routing fix rounds — the same TRY FIRST, EXPLAIN LAST shape
+  as the verify gate. `tiermux.agent.lintCommand` overrides detection ('auto'/'off'/verbatim,
+  `{files}` marks the file list). `commandApproval: "never"` and the dangerous-command
+  classifier apply exactly as they do to the verify command. Outcome lands on
+  `AgentResult.lintOutcome` and the persisted work report; the ResultCard stays silent either
+  way, matching the verify gate's philosophy.
+- Tests: `test:e2e:lint-detect` (24 assertions) plus foundation scenarios 28e–28g.
+- **`/tasks` slash command** — the user-side view of the background-task registry. The model
+  already had `taskOutput {list,read,stop}`; now `/tasks` lists this session's background
+  tasks (dev servers, watchers, long builds) with status and age, `/tasks stop <id>` kills one,
+  and `/tasks stop-all` kills every running one — no model call spent. Listed in the slash
+  autocomplete.
+
 ### Changed — AI SDK 7.0.181 (2026-11-24)
 
 - **A reply cut off by a dropped connection is a resumable pause, not a "complete" answer.**

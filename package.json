@@ -455,6 +455,19 @@
           "default": true,
           "description": "Before an agent turn ends, check the workspace for evidence of every todo it marked complete, and hand back anything it cannot find. Runs only on turns that used the todo list, at most once, with a read-only sub-agent."
         },
+        "tiermux.agent.lintCommand": {
+          "scope": "machine",
+          "type": "string",
+          "default": "auto",
+          "description": "Command run automatically after a turn edits files, to lint just the files it touched (a non-zero exit triggers bounded fix-and-recheck rounds). 'auto' detects a per-file linter from the project (eslint/biome for JS/TS, pint for Laravel PHP, ruff for Python, rubocop for Ruby — check-only modes, never formatters); '{files}' marks where the changed-file list goes (appended when absent); any other value is used verbatim; 'off' disables."
+        },
+        "tiermux.agent.lintFixRounds": {
+          "type": "number",
+          "default": 1,
+          "minimum": 0,
+          "maximum": 5,
+          "description": "When the lint command fails after a turn edits files, the findings are fed back to the agent for up to this many fix-and-recheck rounds before the turn reports them. The agent owns the recheck — no manual re-run needed. 0 reports the findings without retrying (it does not disable the check; set tiermux.agent.lintCommand to 'off' for that)."
+        },
         "tiermux.agent.verifyFixRounds": {
           "type": "number",
           "default": 1,
@@ -672,6 +685,7 @@
     "test:e2e:exit-plan-mode": "esbuild scripts/exitPlanMode.e2e.ts --bundle --platform=node --format=cjs --external:vscode --external:@vscode/ripgrep --outfile=dist/exitPlanMode.e2e.cjs && node -r ./scripts/vscodeMock.cjs dist/exitPlanMode.e2e.cjs",
     "test:e2e:think-split": "esbuild scripts/thinkSplit.e2e.ts --bundle --platform=node --format=cjs --external:vscode --outfile=dist/thinkSplit.e2e.cjs && node -r ./scripts/vscodeMock.cjs dist/thinkSplit.e2e.cjs",
     "test:e2e:verify-detect": "esbuild scripts/verifyDetect.e2e.ts --bundle --platform=node --format=cjs --external:vscode --outfile=dist/verifyDetect.e2e.cjs && node -r ./scripts/vscodeMock.cjs dist/verifyDetect.e2e.cjs",
+    "test:e2e:lint-detect": "esbuild scripts/lintDetect.e2e.ts --bundle --platform=node --format=cjs --external:vscode --outfile=dist/lintDetect.e2e.cjs && node -r ./scripts/vscodeMock.cjs dist/lintDetect.e2e.cjs",
     "test:e2e:checkpoint-persist": "esbuild scripts/checkpointPersist.e2e.ts --bundle --platform=node --format=cjs --external:vscode --external:@vscode/ripgrep --outfile=dist/checkpointPersist.e2e.cjs && node -r ./scripts/vscodeMock.cjs dist/checkpointPersist.e2e.cjs",
     "test:e2e:plan-structurer": "esbuild scripts/planStructurer.e2e.ts --bundle --platform=node --format=cjs --external:vscode --external:@vscode/ripgrep --outfile=dist/planStructurer.e2e.cjs && node -r ./scripts/vscodeMock.cjs dist/planStructurer.e2e.cjs",
     "test:e2e:command-classify": "esbuild scripts/commandClassify.e2e.ts --bundle --platform=node --format=cjs --external:vscode --outfile=dist/commandClassify.e2e.cjs && node dist/commandClassify.e2e.cjs",
