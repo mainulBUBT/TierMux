@@ -1350,7 +1350,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
           canSteer: !!target.steer, text: m.text, attachments: m.attachments?.length ?? 0,
           runningMode: target.lastMode, sentMode: m.mode,
         }) && await target.steer!(m.text)) {
-          this.post({ type: 'userEcho', sessionId: target.id, requestId: m.requestId, text: m.text });
+          this.post({ type: 'userEcho', sessionId: target.id, requestId: m.requestId, text: m.text, steered: true });
           // Keep it in the visible transcript too (review 2026-11-25, finding 2): userEcho alone
           // loses the bubble on a session switch or reload while the reply that references it
           // stays. historyLen is left unset on purpose — the message lands in s.history via

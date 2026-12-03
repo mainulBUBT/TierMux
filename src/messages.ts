@@ -379,7 +379,7 @@ export type OutMessage =
   | { type: 'config'; config: ConfigPayload; usageTotals: UsageTotals }
   | { type: 'sessionList'; sessions: Array<{ id: string; title: string; status: SessionStatus; activity?: string; createdAt?: number; updatedAt?: number }> }
   | { type: 'switchSession'; sessionId: string; messages: TranscriptMessage[] }
-  | { type: 'userEcho'; sessionId: string; requestId: string; text: string }
+  | { type: 'userEcho'; sessionId: string; requestId: string; text: string; steered?: boolean }
   | { type: 'assistantStart'; sessionId: string; requestId: string; platform: string; model: string }
   | { type: 'planProposed'; sessionId: string; requestId: string; steps: string; decisions?: PlanDecision[]; discarded?: boolean; deferred?: boolean }
   | { type: 'planDiscarded'; sessionId: string; requestId: string }

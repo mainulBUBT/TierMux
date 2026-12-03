@@ -292,6 +292,12 @@ body {
 .msg-meta { flex: 0 0 auto; display: flex; align-items: center; gap: 4px; color: var(--tm-fg-dim); }
 .msg.user:hover .msg-meta { color: var(--vscode-descriptionForeground); }
 .ts { font-size: 11px; white-space: nowrap; }
+.msg-steered {
+  font-size: 9px; font-weight: 600; letter-spacing: .02em; white-space: nowrap;
+  padding: 1px 5px; border-radius: 7px;
+  color: var(--vscode-charts-blue, #3794ff);
+  background: color-mix(in srgb, var(--vscode-charts-blue, #3794ff) 14%, transparent);
+}
 .m-ic {
   background: transparent; border: none; color: inherit; cursor: pointer;
   padding: 2px; border-radius: 4px; opacity: .8; display: inline-flex; align-items: center;

@@ -1140,7 +1140,7 @@ import { handleToolStatus } from './handlers/toolStatus';
     return frag;
   }
 
-  function addUserBubble(text, requestId, ts, attachments) {
+  function addUserBubble(text, requestId, ts, attachments, steered) {
     clearEmpty();
     const el = document.createElement('div');
     el.className = 'msg user';
@@ -1186,6 +1186,15 @@ import { handleToolStatus } from './handlers/toolStatus';
     const meta = document.createElement('div'); meta.className = 'msg-meta';
     const time = document.createElement('span'); time.className = 'ts'; time.textContent = fmtTime(ts);
     meta.appendChild(time);
+    if (steered) {
+      // Mid-turn steer: the message joined the RUNNING turn's input at the next step boundary —
+      // the badge tells the user it was accepted (not queued behind the turn) and when the
+      // model will actually read it.
+      const st = document.createElement('span'); st.className = 'msg-steered';
+      st.textContent = 'steered · next step';
+      st.title = 'Sent while the agent was working — the model reads it at the next step, not instantly (a model call already in flight can\'t be changed)';
+      meta.appendChild(st);
+    }
     meta.appendChild(copyBtn(el));
     if (requestId) meta.appendChild(iconBtn(ICON.revert, 'Revert to here (restore workspace + chat to before this message)', () => send({ type: 'revertTo', requestId })));
     bubble.appendChild(body); bubble.appendChild(meta);
@@ -4820,7 +4829,7 @@ import { handleToolStatus } from './handlers/toolStatus';
         if (settingsOpen) renderSettings();
         break;
       case 'userEcho':
-        addUserBubble(msg.text, msg.requestId);
+        addUserBubble(msg.text, msg.requestId, undefined, undefined, msg.steered);
         if (queuedSends.delete(msg.requestId)) renderQueued();
         break;
       case 'queuedMessage': {
