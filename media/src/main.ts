@@ -98,7 +98,7 @@ import { handleToolStatus } from './handlers/toolStatus';
             <span id="ctx-chip" class="ctx-chip hidden" title="Context usage of the most recent request"></span>
             <button type="button" id="auto-btn" class="pill toggle-pill icon-only-sm" aria-pressed="false" aria-label="Auto-approve — run commands and apply edits without asking, for an uninterrupted flow. Dangerous commands (rm -rf, force push, sudo…) still ask. Off = review each step." data-tooltip="Auto-approve — run commands and edit files without asking first. Dangerous operations still confirm. Toggle on for an uninterrupted flow.">${ICON.zap}</button>
             <button class="icon-btn icon-btn-sm" id="btn-announcements" aria-label="Tips &amp; announcements" data-tooltip="Tips &amp; announcements">${ICON.info}<span class="an-dot hidden" id="an-dot"></span></button>
-            <button class="icon-btn icon-btn-sm" id="btn-tasks" aria-label="Background tasks" data-tooltip="Background tasks — servers and watchers the agent started">${ICON.server}<span class="tasks-badge hidden" id="tasks-badge"></span></button>
+            <button class="icon-btn icon-btn-sm hidden" id="btn-tasks" aria-label="Background tasks" data-tooltip="Background tasks — servers and watchers the agent started">${ICON.server}<span class="tasks-badge hidden" id="tasks-badge"></span></button>
             <button class="icon-btn icon-btn-sm hidden" id="btn-detach" aria-label="Detach — keep the agent working in the background" data-tooltip="Detach — the agent keeps working; this view collapses to a status card">${ICON.minimize2}</button>
             <button class="send-btn" id="btn-send" title="Send (Enter)">${ICON.send}</button>
           </div>
@@ -1941,6 +1941,14 @@ import { handleToolStatus } from './handlers/toolStatus';
 
   function updateTasksBadge() {
     const badge = $('#tasks-badge');
+    // The toolbar icon itself only exists while the session HAS background tasks — an idle
+    // server icon read as clutter (and invited clicks into an empty popover).
+    const btn = $('#btn-tasks');
+    const hasTasks = bgTasks.length > 0;
+    if (btn) {
+      btn.classList.toggle('hidden', !hasTasks);
+      if (!hasTasks && tasksPopOpen) setTasksPop(false);
+    }
     if (!badge) return;
     const running = bgTasks.filter((t) => t.status === 'running').length;
     badge.textContent = running > 9 ? '9+' : String(running);
