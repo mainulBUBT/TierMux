@@ -1876,9 +1876,27 @@ import { handleToolStatus } from './handlers/toolStatus';
     const btn = $('#btn-detach');
     if (!btn) return;
     const p = viewedSessionId ? panes.get(viewedSessionId) : null;
+    if (IS_POPOUT) {
+      // Inside the pop-out the same button is ATTACH: always available once a session is
+      // viewed (you don't have to wait for a running turn to come back).
+      btn.classList.toggle('hidden', !p);
+      if (btn.dataset.mode !== 'attach') {
+        btn.dataset.mode = 'attach';
+        btn.innerHTML = ICON.panelLeft;
+        btn.dataset.tooltip = 'Attach — close this window and return to the sidebar';
+        btn.setAttribute('aria-label', 'Attach — close this window and return to the sidebar');
+      }
+      return;
+    }
+    if (btn.dataset.mode !== 'detach') {
+      btn.dataset.mode = 'detach';
+      btn.innerHTML = ICON.minimize2;
+      btn.dataset.tooltip = 'Detach — the agent keeps working; this view collapses to a status card';
+      btn.setAttribute('aria-label', 'Detach — keep the agent working in the background');
+    }
     // Toggle: shown while the viewed turn runs (detach) OR while its pane is collapsed
-    // (attach). Hidden inside pop-outs — they ARE the detached view.
-    btn.classList.toggle('hidden', IS_POPOUT || !(p && (p.busy || p.detached)));
+    // (attach).
+    btn.classList.toggle('hidden', !(p && (p.busy || p.detached)));
   }
 
   // ---------- /tasks popover: the viewed session's background tasks, host-fed ----------
@@ -2013,6 +2031,7 @@ import { handleToolStatus } from './handlers/toolStatus';
   $('#btn-attach').addEventListener('click', () => send({ type: 'attachFromWorkspace' }));
   $('#btn-announcements').addEventListener('click', () => toggleAnnouncements());
   $('#btn-detach').addEventListener('click', () => {
+    if (IS_POPOUT) { send({ type: 'closePopOut' }); return; } // attach from inside the window
     const p = viewedSessionId ? panes.get(viewedSessionId) : null;
     if (!p) return;
     if (p.detached) {
@@ -4868,6 +4887,12 @@ import { handleToolStatus } from './handlers/toolStatus';
         if (entered?.detached) { ensureDetachCard(entered); updateDetachCard(entered); }
         send({ type: 'listBackgroundTasks' });
         scrollDown();
+        break;
+      }
+      case 'popOutClosed': {
+        // The pop-out went away (attach button, card, or the tab's X) — every detached pane
+        // in THIS view restores its transcript. Idempotent for panes that aren't detached.
+        for (const p of panes.values()) if (p.detached) setPaneDetached(p, false);
         break;
       }
       case 'backgroundTasks': {

@@ -459,6 +459,9 @@ export type OutMessage =
   /** Answer to listBackgroundTasks/stopBackgroundTask — the viewed session's registry rows.
    *  `line` is the same one-line format /tasks prints; `status` drives the row's glyph. */
   | { type: 'backgroundTasks'; sessionId: string; tasks: Array<{ id: string; command: string; status: 'running' | 'exited' | 'killed' | 'idle-timeout'; startedAt: number; note?: string }> }
+  /** A pop-out window closed (attach, manual X, or host-side dispose) — every view un-collapses
+   *  its detached panes so the sidebar transcript comes back without a click. */
+  | { type: 'popOutClosed' }
   /** Live state of a first-class plan execution (see core/planRunner.ts). Posted after every
    *  step transition; `status: 'paused'` renders the Resume button in the webview. */
   | { type: 'planProgress'; sessionId: string; requestId: string; state: PlanRunState };

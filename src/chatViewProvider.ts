@@ -1301,7 +1301,13 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
             this.post({ type: 'error', sessionId: s.id, message: e instanceof Error ? e.message : String(e) });
           });
         });
-        panel.onDidDispose(() => { this.panels.delete(id); });
+        panel.onDidDispose(() => {
+          this.panels.delete(id);
+          // Attach happened somewhere (pop-out's own button, the card, or the tab's X) — every
+          // remaining view un-collapses its detached panes. Idempotent: setPaneDetached no-ops
+          // on panes that aren't detached.
+          this.post({ type: 'popOutClosed' });
+        });
         break;
       }
       case 'closePopOut':
