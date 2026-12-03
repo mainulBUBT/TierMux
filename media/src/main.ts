@@ -1959,16 +1959,16 @@ import { handleToolStatus } from './handlers/toolStatus';
 
   function updateTasksBadge() {
     const badge = $('#tasks-badge');
-    // The toolbar icon itself only exists while the session HAS background tasks — an idle
-    // server icon read as clutter (and invited clicks into an empty popover).
+    // The toolbar icon exists only while a background task is actually RUNNING — exited/killed
+    // rows stay in the registry (and /tasks) but aren't live work, so they don't hold the icon.
     const btn = $('#btn-tasks');
-    const hasTasks = bgTasks.length > 0;
+    const running = bgTasks.filter((t) => t.status === 'running').length;
+    const hasTasks = running > 0;
     if (btn) {
       btn.classList.toggle('hidden', !hasTasks);
       if (!hasTasks && tasksPopOpen) setTasksPop(false);
     }
     if (!badge) return;
-    const running = bgTasks.filter((t) => t.status === 'running').length;
     badge.textContent = running > 9 ? '9+' : String(running);
     badge.classList.toggle('hidden', running === 0);
   }
