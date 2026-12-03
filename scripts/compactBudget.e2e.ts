@@ -44,6 +44,27 @@ console.log('— the budget tracks the model\'s own window —');
   ok('unknown model still yields a usable fallback', resolveExecutionProfile(undefined).pruneTarget > 0);
 }
 
+console.log('\n— free lanes get a smaller working budget (2026-12-03) —');
+{
+  // ~180k-token transcript on auto ran ~18s/step for 33 min: uncached free
+  // gateways re-prefill the whole prompt every step, so the window-derived
+  // budget is wall-clock, not context. Free/keyless lanes cap at 128k.
+  const freeTagged = { ...model(1_000_000), tags: ['free'] } as CatalogModel;
+  const keyless = { ...model(1_000_000), platform: 'kilo' } as CatalogModel;
+  const paidBig = model(1_000_000);
+  ok('a free-tagged 1M model caps at the free budget',
+    resolveExecutionProfile(freeTagged).pruneTarget === 131_072,
+    `${resolveExecutionProfile(freeTagged).pruneTarget}`);
+  ok('a keyless-platform 1M model caps the same way',
+    resolveExecutionProfile(keyless).pruneTarget === 131_072,
+    `${resolveExecutionProfile(keyless).pruneTarget}`);
+  ok('a paid/keyed 1M model keeps the full window budget',
+    resolveExecutionProfile(paidBig).pruneTarget === 400_000,
+    `${resolveExecutionProfile(paidBig).pruneTarget}`);
+  ok('a small-window free model is untouched by the cap',
+    resolveExecutionProfile({ ...model(8_192), tags: ['free'] } as CatalogModel).pruneTarget < 8_192);
+}
+
 console.log('\n— compaction fires on the small model and not on the large one —');
 {
   const msgs = transcript();

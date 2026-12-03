@@ -5,6 +5,16 @@ All notable changes to TierMux are documented here. The format is loosely
 
 ## [Unreleased]
 
+### Fixed — free-lane turns no longer hoard context (2026-12-03)
+
+- **Free/keyless models get a 128k working-set cap.** `resolveExecutionProfile` now
+  clamps `pruneTarget` to `FREE_PRUNE_TARGET_MAX` (131,072) for catalog rows tagged
+  `free` and for keyless platforms. Those lanes are uncached free gateways: every
+  step re-sends the whole transcript, so the old window-derived budget (up to 400k)
+  turned a long agent turn into 20-60s of prefill per step — live repro: a ~180k-token
+  catalog audit ran ~18s/step for 33 minutes. Paid/keyed providers keep the full
+  window budget; small windows were never affected.
+
 ### Added — live command output + changed-file diff stats (2026-12-03)
 
 - **Running commands stream their output on the tool card.** `runCommand` taps the
