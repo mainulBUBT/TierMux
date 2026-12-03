@@ -299,9 +299,13 @@ body {
 .m-ic:hover { background: var(--tm-hover-toolbar); opacity: 1; }
 .m-ic.ok { color: var(--tm-status-done); }
 .m-ic.on { color: var(--vscode-focusBorder); opacity: 1; }
-.msg-foot { display: flex; align-items: center; gap: 8px; margin-top: 5px; font-size: 10px; }
-.foot-left { display: inline-flex; align-items: center; gap: 10px; min-width: 0; color: var(--tm-fg-dim); }
-.foot-model { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* flex-wrap: a long "provider/model:free" name + token stats can't always fit beside the
+   action buttons in a narrow sidebar — without wrap the unshrinkable .foot-stat nowrap
+   content overflowed .foot-left and painted UNDER the copy/feedback buttons. Wrapping drops
+   .foot-acts to its own line instead of overlapping. */
+.msg-foot { display: flex; align-items: center; gap: 2px 8px; flex-wrap: wrap; margin-top: 5px; font-size: 10px; }
+.foot-left { display: inline-flex; align-items: center; gap: 4px 10px; flex-wrap: wrap; min-width: 0; color: var(--tm-fg-dim); }
+.foot-model { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 /* Icon-led stats: [icon][value]. The whole info line stays the footer's muted gray,
    exactly as it read before the chips existed — nothing here is white or accent-tinted. */
 .foot-stat { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; font-size: 10px; color: var(--tm-fg-dim); }
