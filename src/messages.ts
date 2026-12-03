@@ -115,6 +115,10 @@ export interface CheckpointFile {
   uri: string;
   rel: string;
   status: 'created' | 'modified' | 'deleted';
+  /** Diff line counts — present only on the pinned changed-files bar's payload
+   *  (changedFilesWithStats); per-turn checkpoint markers and older payloads omit them. */
+  added?: number;
+  removed?: number;
 }
 
 /** Describes one row in the "Others" settings tab. The array itself lives in

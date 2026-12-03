@@ -86,6 +86,9 @@ export interface ToolsetBindings {
   onPlanProposed?: (plan: ProposedPlan) => void;
   /** Installed skills; offered as the `skill` tool in every mode when any exist. */
   skills?: Skill[];
+  /** Live runCommand output tap — see CommandBindings.onToolOutput. Threaded into every mode's
+   *  runCommand so plan/ask turns get the same streaming card preview. */
+  onToolOutput?: (toolCallId: string, detail: string) => void;
 }
 
 /** Build the mode-filtered ToolSet. `plan`: read/search + shell (policy asks) + exitPlanMode,

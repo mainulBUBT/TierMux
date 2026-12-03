@@ -2663,6 +2663,37 @@ import { handleToolStatus } from './handlers/toolStatus';
     // `.tm-tool-group-target` branch above — so this can reset unconditionally.
     if (!existingEl) t.pendingReadGroup = null;
 
+    // Live command output: runCommand reports its rolling tail on 'running' updates. Update ONLY
+    // the output body — the header (title/hint/duration) was rendered by the first running event
+    // and re-deriving it from a mid-stream tail would flicker the hint every tick.
+    const liveOutput = msg.state === 'running' && typeof msg.detail === 'string' && msg.name === 'runCommand';
+    if (liveOutput) {
+      const liveCard = t.tools.querySelector(`[data-tc~="${msg.toolCallId}"]`);
+      if (liveCard && !liveCard.classList.contains('tm-tool-group-target')) {
+        let pre = liveCard.querySelector('.tm-tool-card-output');
+        if (!pre) {
+          const body = liveCard.querySelector('.tm-tool-card-body');
+          if (body) { body.innerHTML = '<pre class="tm-tool-card-output"></pre>'; pre = body.querySelector('.tm-tool-card-output'); }
+        }
+        if (pre) {
+          pre.textContent = msg.detail;
+          liveCard.classList.add('has-body');
+          const tgl = liveCard.querySelector('.tm-tool-card-toggle');
+          if (tgl) { tgl.disabled = false; tgl.setAttribute('aria-expanded', String(liveCard.classList.contains('open'))); }
+          // Auto-open while the command runs so the tail is actually visible — unless the user
+          // already touched the disclosure (dataset.userToggled survives across ticks).
+          if (!liveCard.dataset.userToggled) {
+            liveCard.classList.add('open');
+            liveCard.dataset.autoOpen = '1';
+            if (tgl) tgl.setAttribute('aria-expanded', 'true');
+          }
+        }
+        scrollDown();
+        return;
+      }
+      // No card yet (first tick beat the running event) — fall through to normal creation.
+    }
+
     const { title, hint } = toolLabel(msg.name, msg.args, msg.detail, msg.state);
     let card = t.tools.querySelector(`[data-tc~="${msg.toolCallId}"]`);
     if (!card) {
@@ -2741,10 +2772,14 @@ import { handleToolStatus } from './handlers/toolStatus';
     const toggle = card.querySelector<HTMLButtonElement>('.tm-tool-card-toggle');
     toggle.setAttribute('aria-controls', body.id);
     toggle.disabled = !hasBody;
+    // A card the live-output branch auto-opened collapses again on settle unless the user
+    // touched the disclosure themselves — live preview, tidy result.
+    const autoOpened = card.dataset.autoOpen === '1' && card.dataset.userToggled !== '1';
+    if (card.dataset.autoOpen) delete card.dataset.autoOpen;
     if (!hasBody) {
       card.classList.remove('open');
       toggle.setAttribute('aria-expanded', 'false');
-    } else if (wasOpen) {
+    } else if (wasOpen && !autoOpened) {
       card.classList.add('open');
     }
     
@@ -2780,6 +2815,7 @@ import { handleToolStatus } from './handlers/toolStatus';
     if (!toggle.hasAttribute('data-has-handler')) {
       toggle.setAttribute('data-has-handler', 'true');
       toggle.addEventListener('click', () => {
+        card.dataset.userToggled = '1';
         const open = card.classList.toggle('open');
         toggle.setAttribute('aria-expanded', String(open));
       });
@@ -6016,7 +6052,11 @@ import { handleToolStatus } from './handlers/toolStatus';
     const chevron = document.createElement('button'); chevron.className = 'cb-chevron';
     chevron.innerHTML = ICON.chevron; chevron.title = changedBarCollapsed ? 'Expand' : 'Collapse';
     const title = document.createElement('span'); title.className = 'cb-title';
-    title.textContent = `✎ ${files.length} edited`;
+    // Header total (Cursor-style): "✎ 4 edited · +37 −12" when stats are available.
+    const totAdd = files.reduce((n, f) => n + (f.added || 0), 0);
+    const totDel = files.reduce((n, f) => n + (f.removed || 0), 0);
+    const hasStats = files.some((f) => f.added != null || f.removed != null);
+    title.textContent = `✎ ${files.length} edited` + (hasStats ? ` · +${totAdd} −${totDel}` : '');
     title.title = 'Files TierMux edited this session — click one to open its diff';
     const toggle = () => {
       changedBarCollapsed = !changedBarCollapsed;
@@ -6045,6 +6085,12 @@ import { handleToolStatus } from './handlers/toolStatus';
       badge.textContent = CP_STATUS[f.status] || '?';
       const name = document.createElement('span'); name.className = 'cb-name';
       name.textContent = f.rel.split('/').pop();
+      if (f.added != null || f.removed != null) {
+        const stat = document.createElement('span'); stat.className = 'cb-stat';
+        stat.innerHTML = `<span class="cb-add">+${f.added || 0}</span><span class="cb-del">−${f.removed || 0}</span>`;
+        stat.title = `${f.added || 0} added, ${f.removed || 0} removed`;
+        chip.appendChild(stat);
+      }
       chip.title = `${f.rel} — open diff`;
       chip.appendChild(tile); chip.appendChild(badge); chip.appendChild(name);
       chip.addEventListener('click', () => send({ type: 'diffCheckpointFile', id: msg.id, uri: f.uri }));

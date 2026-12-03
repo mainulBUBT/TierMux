@@ -807,6 +807,7 @@
     "@ai-sdk/provider-utils": "^5.0.83",
     "@vscode/ripgrep": "^1.18.0",
     "ai": "^7.0.181",
+    "diff": "^8.0.4",
     "diff2html": "^3.4.56",
     "jsdom": "^29.0.2",
     "mammoth": "^1.12.0",

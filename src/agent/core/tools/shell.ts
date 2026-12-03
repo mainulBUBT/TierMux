@@ -23,6 +23,9 @@ export interface ShellOptions {
   streamCap?: number;
   /** Written to the child's stdin then closed — hooks pass their event payload this way. */
   input?: string;
+  /** Live output tap — fires per stdout/stderr chunk while the command runs (the tool card's
+   *  streaming tail). Observability only; the resolved ShellResult is unchanged. */
+  onData?: (chunk: string) => void;
 }
 
 const KILL_GRACE_MS = 250;
@@ -108,8 +111,8 @@ export function runShell(command: string, opts: ShellOptions): Promise<ShellResu
     // setEncoding: a multi-byte character split across two chunks decodes whole, not as U+FFFD.
     child.stdout?.setEncoding('utf8');
     child.stderr?.setEncoding('utf8');
-    child.stdout?.on('data', (d: string) => out.push(d));
-    child.stderr?.on('data', (d: string) => err.push(d));
+    child.stdout?.on('data', (d: string) => { out.push(d); opts.onData?.(d); });
+    child.stderr?.on('data', (d: string) => { err.push(d); opts.onData?.(d); });
     child.on('error', (e) => finish({ exitCode: null, error: `spawn failed: ${e.message}` }));
     child.on('close', (code) => finish({ exitCode: code }));
   });

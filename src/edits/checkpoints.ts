@@ -1,10 +1,13 @@
 
 
 import * as vscode from 'vscode';
+import { diffLines } from 'diff';
 import type { CheckpointFile } from '../messages';
 import { captureWorkingTree, changedSince, restoreToTree, readFileAtTree } from './gitSnapshot';
 
 const SCHEME = 'fla-checkpoint';
+/** Files larger than this skip diff-stat computation — the bar shows the badge without counts. */
+const STATS_CAP = 400_000;
 
 /** Serves a checkpoint's baseline file content for the left side of a diff editor. */
 class BaselineContentProvider implements vscode.TextDocumentContentProvider {
@@ -208,6 +211,49 @@ export class CheckpointManager {
     // repo root) still matches its own snap-sourced entry.
     const snapRels = new Set([...this.aggregateSince(id).values()].map((s) => s.rel));
     return all.filter((f) => touched.has(f.rel) || snapRels.has(f.rel));
+  }
+
+  /** agentChangedFiles() plus per-file +/- line stats for the pinned "changed files" bar.
+   *  Best-effort: a file whose baseline or current content can't be read (or is huge) simply
+   *  ships without counts — the bar degrades to the status badge it already showed. */
+  async changedFilesWithStats(id: string): Promise<CheckpointFile[]> {
+    const files = await this.agentChangedFiles(id);
+    if (!files.length) return files;
+    const snaps = this.aggregateSince(id);
+    const beginTree = this.beginTreeSince(id);
+    const out: CheckpointFile[] = [];
+    for (const f of files) {
+      const stat = await this.fileStats(f, snaps.get(f.uri), beginTree);
+      out.push(stat ? { ...f, ...stat } : f);
+    }
+    return out;
+  }
+
+  /** added/removed line counts for one changed file. Baseline prefers the content snapshot
+   *  (covers gitignored + non-git files); git-mode files fall back to `git show beginTree:rel`.
+   *  `after` is the file's current on-disk content (null when deleted). */
+  private async fileStats(
+    f: CheckpointFile,
+    snap: Snapshot | undefined,
+    beginTree: string | undefined,
+  ): Promise<{ added: number; removed: number } | undefined> {
+    const fileUri = vscode.Uri.parse(f.uri);
+    const after = await this.read(fileUri);
+    let before: string | null | undefined;
+    if (snap) before = snap.before;
+    else if (beginTree && this.cwd) before = await readFileAtTree(this.cwd, beginTree, f.rel);
+    if (before === undefined) return undefined; // no baseline known — can't diff
+    const lineCount = (s: string): number => (s.length ? s.split('\n').length : 0);
+    // Whole-file adds/removes don't need a line diff — count lines directly.
+    if (before === null) return after === null ? undefined : { added: lineCount(after), removed: 0 };
+    if (after === null) return { added: 0, removed: lineCount(before) };
+    if (before.length > STATS_CAP || after.length > STATS_CAP) return undefined;
+    let added = 0, removed = 0;
+    for (const part of diffLines(before, after)) {
+      if (part.added) added += part.count ?? 0;
+      else if (part.removed) removed += part.count ?? 0;
+    }
+    return added || removed ? { added, removed } : undefined;
   }
 
   /** Restore the workspace to its state before this message. Returns # restored. */

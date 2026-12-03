@@ -5,6 +5,22 @@ All notable changes to TierMux are documented here. The format is loosely
 
 ## [Unreleased]
 
+### Added — live command output + changed-file diff stats (2026-12-03)
+
+- **Running commands stream their output on the tool card.** `runCommand` taps the
+  child's stdout/stderr (`runShell`'s new `onData`) and reports a rolling ~8KB tail
+  throttled to ~4 updates/sec through `onToolOutput` → a `toolStatus` running event
+  carrying `detail`. The card auto-opens while the command runs so a dev server or
+  test suite's progress is visible without clicking; on settle it collapses back to
+  the tidy chip unless the user touched the disclosure. Parallel commands each keep
+  their own tail; the final `done` event still carries the full capped result, so
+  transcripts and replay are unchanged.
+- **Changed-files bar shows diff stats.** The pinned "✎ N edited" bar now carries
+  per-file `+added −removed` line counts and a `+A −D` session total, computed by
+  `CheckpointManager.changedFilesWithStats` — snapshot baselines cover gitignored
+  and non-git files, `git show <tree>:<path>` covers the rest, and files over 400KB
+  or without a readable baseline degrade to the plain status badge.
+
 ### Added — detach button + background-tasks popover (2026-12-02)
 
 - **Detach: a running turn collapses to a background-work card.** The new composer

@@ -465,6 +465,7 @@ export async function runTurn(_router: unknown, opts: AgentOpts): Promise<AgentR
     },
     onPlanProposed: (plan) => { proposedPlan = plan; },
     skills: opts.skills,
+    onToolOutput: opts.onToolOutput,
     // Call-time vision probe for browserVerify's screenshot gate. `served` (declared below,
     // updated by onModelSelected) is the model that LAST settled a step — failover can switch
     // models mid-session, so the gate must read the live one, not a session-start snapshot.

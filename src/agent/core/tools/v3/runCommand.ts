@@ -17,6 +17,9 @@ const MAX_CHARS = 30_000;
 const DEFAULT_TIMEOUT_MS = 120_000;
 const MAX_TIMEOUT_MS = 600_000;
 const STREAM_CAP = 10 * 1024;
+/** Rolling tail shown live on the tool card, and the minimum interval between card updates. */
+const LIVE_TAIL_CHARS = 8 * 1024;
+const LIVE_PUSH_MS = 250;
 
 export interface CommandBindings {
   abortSignal?: AbortSignal;
@@ -26,6 +29,9 @@ export interface CommandBindings {
   readOnly?: boolean;
   /** Offer `background: true` — agent mode only (plan/ask and sub-agents stay synchronous). */
   allowBackground?: boolean;
+  /** Live output tap — the tool card streams the command's tail while it runs. `detail` is the
+   *  accumulated tail (both streams merged, capped), not a delta. */
+  onToolOutput?: (toolCallId: string, detail: string) => void;
 }
 
 export function createRunCommandTool(bindings: CommandBindings = {}) {
@@ -49,7 +55,7 @@ export function createRunCommandTool(bindings: CommandBindings = {}) {
       timeoutMs: z.number().optional().describe('Timeout for this command in milliseconds (capped at 600000).'),
       background: z.boolean().optional().describe('Run as a background task that outlives this call (dev servers, watchers). Returns a task id immediately; read/stop it with taskOutput.'),
     }),
-    execute: async ({ command, cwd, timeoutMs, background }, options: { abortSignal?: AbortSignal } = {}): Promise<string | { error: string }> => {
+    execute: async ({ command, cwd, timeoutMs, background }, options: { abortSignal?: AbortSignal; toolCallId?: string } = {}): Promise<string | { error: string }> => {
       try {
         if (!command) return { error: 'Missing required "command" argument.' };
         if (bindings.readOnly && !isReadOnlyCommand(command)) {
@@ -77,7 +83,28 @@ export function createRunCommandTool(bindings: CommandBindings = {}) {
           : undefined;
         const timeout = Math.min(timeoutMs && timeoutMs > 0 ? timeoutMs : DEFAULT_TIMEOUT_MS, MAX_TIMEOUT_MS);
 
-        const res = await runShell(command, { cwd: workdir, timeoutMs: timeout, signal: merged, streamCap: STREAM_CAP });
+        // Live tail for the tool card: keep the last LIVE_TAIL chars of combined output and
+        // report it throttled — the card shows what a dev server/test is printing WHILE the
+        // command runs instead of only after it settles. The final capped result is unchanged.
+        let liveTail = '';
+        let lastPush = 0;
+        let pushTimer: ReturnType<typeof setTimeout> | undefined;
+        const pushTail = (): void => {
+          lastPush = Date.now();
+          if (options.toolCallId) bindings.onToolOutput?.(options.toolCallId, liveTail);
+        };
+        const onData = bindings.onToolOutput && options.toolCallId
+          ? (chunk: string): void => {
+              liveTail = (liveTail + chunk).slice(-LIVE_TAIL_CHARS);
+              const wait = LIVE_PUSH_MS - (Date.now() - lastPush);
+              if (wait <= 0) pushTail();
+              else if (!pushTimer) pushTimer = setTimeout(() => { pushTimer = undefined; pushTail(); }, wait);
+            }
+          : undefined;
+
+        const res = await runShell(command, { cwd: workdir, timeoutMs: timeout, signal: merged, streamCap: STREAM_CAP, onData });
+        if (pushTimer) { clearTimeout(pushTimer); pushTimer = undefined; }
+        if (liveTail && options.toolCallId) bindings.onToolOutput?.(options.toolCallId, liveTail);
         if (res.error?.startsWith('spawn failed')) return res.error;
         const body = [res.stdout, res.stderr].filter(Boolean).join('\n---stderr---\n') || '(no output)';
         const notes: string[] = [];

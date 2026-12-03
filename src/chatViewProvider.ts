@@ -2740,7 +2740,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     const cps = s.checkpoints.list();
     if (!cps.length) { this.post({ type: 'changedFiles', sessionId: s.id, id: '', files: [] }); return; }
     const id = cps[0].id;
-    const files = await s.checkpoints.agentChangedFiles(id);
+    const files = await s.checkpoints.changedFilesWithStats(id);
     this.post({ type: 'changedFiles', sessionId: s.id, id, files });
   }
 
@@ -3322,6 +3322,23 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     /** "platform::modelId" → the "Provider/model-id" display string the popover and footer use. */
     const displayModelName = (key: string): string => this.displayModelName(key);
 
+    // Live command output: runCommand reports its rolling tail mid-execution; the card needs the
+    // call's name/args to re-render its header, cached from the 'running' ToolEvent.
+    const toolMeta = new Map<string, { name: string; args: unknown }>();
+    const pendingToolOutputs = new Map<string, string>();
+    let lastToolOutputAt = 0;
+    let toolOutputTimer: ReturnType<typeof setTimeout> | undefined;
+    const flushToolOutput = (): void => {
+      toolOutputTimer = undefined;
+      if (!pendingToolOutputs.size || !live()) { pendingToolOutputs.clear(); return; }
+      lastToolOutputAt = Date.now();
+      for (const [toolCallId, detail] of pendingToolOutputs) {
+        const meta = toolMeta.get(toolCallId);
+        if (meta) this.post({ type: 'toolStatus', sessionId: s.id, requestId, toolCallId, name: meta.name, args: meta.args, state: 'running', detail });
+      }
+      pendingToolOutputs.clear();
+    };
+
     // Reasoning stream: ONE block per thinking burst (think→tool→think timeline). A tool call
     // settles the current burst with its duration and advances the segment id so the next delta
     // opens a fresh block below the tool card.
@@ -3412,6 +3429,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         const mappedState = e.state === 'queued' ? 'running' : e.state as 'running' | 'done' | 'error';
         if (mappedState === 'running') {
           if (!s.toolStartTimes.has(e.toolCallId)) s.toolStartTimes.set(e.toolCallId, Date.now());
+          toolMeta.set(e.toolCallId, { name: e.name, args: e.args });
+        } else {
+          toolMeta.delete(e.toolCallId);
         }
         let durationMs: number | undefined;
         if (mappedState === 'done' || mappedState === 'error') {
@@ -3470,6 +3490,13 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
           );
           this.persist(s.id);
         }
+      },
+      onToolOutput: (toolCallId, detail) => {
+        if (!live() || !toolMeta.has(toolCallId)) return;
+        pendingToolOutputs.set(toolCallId, detail);
+        const wait = 250 - (Date.now() - lastToolOutputAt);
+        if (wait <= 0) flushToolOutput();
+        else if (!toolOutputTimer) toolOutputTimer = setTimeout(flushToolOutput, wait);
       },
       onReasoning: (text) => {
         if (!live()) return;

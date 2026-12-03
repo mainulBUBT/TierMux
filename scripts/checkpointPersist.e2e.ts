@@ -35,6 +35,12 @@ async function main() {
   const files = await b.changedFiles(bId!);
   ok('restored manager still sees the changed file', files.some((f) => f.rel.endsWith('CHECKPOINT_TEST_FILE.txt')));
 
+  // changedFilesWithStats — the pinned bar's +/- counts. Snap baseline ('original content')
+  // vs current ('edited content') is a 1-line swap: 1 added, 1 removed.
+  const statFiles = await b.changedFilesWithStats(bId!);
+  const sf = statFiles.find((f) => f.rel.endsWith('CHECKPOINT_TEST_FILE.txt'));
+  ok('stats payload carries added/removed counts', !!sf && (sf.added ?? 0) >= 1 && (sf.removed ?? 0) >= 1);
+
   const n = await b.restore(bId!);
   ok('restore() actually restores after a simulated restart', n >= 1);
   const restored = await vscode.workspace.fs.readFile(target);

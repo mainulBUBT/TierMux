@@ -133,6 +133,10 @@ export interface AgentOpts {
    *  re-routed to the Chain-of-Thought block via `onReasoning`. */
   onRetractDraft?: () => void;
   onTool: (e: ToolEvent) => void;
+  /** Live runCommand output while the command runs — `detail` is the accumulated tail (both
+   *  streams, ~8KB cap), posted throttled by the tool. The host renders it on the tool card;
+   *  the settled 'done' ToolEvent still carries the full capped result. */
+  onToolOutput?: (toolCallId: string, detail: string) => void;
   onReasoning: (text: string) => void;
   onModel: (platform: string, model: string, runtimeName?: string) => void;
   onFailover: (from: string, reason: string) => void;

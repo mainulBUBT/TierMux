@@ -1096,6 +1096,12 @@ details[open].reasoning summary::before { content: '▾ '; }
 .changed-bar .cb-badge.cp-created { background: var(--vscode-testing-iconPassed, #2e7d32); }
 .changed-bar .cb-badge.cp-modified { background: var(--vscode-charts-blue, #3794ff); }
 .changed-bar .cb-badge.cp-deleted { background: var(--vscode-errorForeground, #c33); }
+.changed-bar .cb-stat {
+  flex: 0 0 auto; font-size: 10px; font-weight: 600; font-variant-numeric: tabular-nums;
+  display: inline-flex; gap: 4px; margin-left: 2px;
+}
+.changed-bar .cb-stat .cb-add { color: var(--vscode-testing-iconPassed, #2e7d32); }
+.changed-bar .cb-stat .cb-del { color: var(--vscode-errorForeground, #c33); }
 
 /* Settings → Others tab */
 .others-section { display: flex; flex-direction: column; gap: 6px; padding: 4px 2px; }
