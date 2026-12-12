@@ -76,7 +76,7 @@ export function createModelPicker(init: ModelPickerInit): ModelPickerHandle {
   const trigger = el(
     'button',
     { class: 'tm-model-trigger', type: 'button', 'aria-label': 'Model' },
-    triggerIconEl, labelEl,
+    triggerIconEl, labelEl, icon(ICON.chevronDown, 'tm-model-trigger-chev'),
   );
 
   const searchEl = el('input', { class: 'tm-model-search', type: 'text', placeholder: 'Search models…', autocomplete: 'off' }) as HTMLInputElement;
@@ -102,7 +102,7 @@ export function createModelPicker(init: ModelPickerInit): ModelPickerHandle {
   function renderTrigger() {
     const isAuto = value === 'auto';
     trigger.classList.toggle('tm-serving', !!serving);
-    triggerIconEl.innerHTML = isAuto ? ICON.sparkle : ICON.chip;
+    triggerIconEl.innerHTML = isAuto ? ICON.sparkle : ICON.cpu;
     labelEl.textContent = isAuto ? 'Auto' : (serving || label);
     trigger.title = serving ? `Serving this turn: ${serving}` : (isAuto ? 'Auto (smart routing)' : label);
   }

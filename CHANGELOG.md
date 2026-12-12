@@ -5,6 +5,150 @@ All notable changes to TierMux are documented here. The format is loosely
 
 ## [Unreleased]
 
+### Fixed — free-lane turns no longer hoard context (2026-12-03)
+
+- **Free/keyless models get a 128k working-set cap.** `resolveExecutionProfile` now
+  clamps `pruneTarget` to `FREE_PRUNE_TARGET_MAX` (131,072) for catalog rows tagged
+  `free` and for keyless platforms. Those lanes are uncached free gateways: every
+  step re-sends the whole transcript, so the old window-derived budget (up to 400k)
+  turned a long agent turn into 20-60s of prefill per step — live repro: a ~180k-token
+  catalog audit ran ~18s/step for 33 minutes. Paid/keyed providers keep the full
+  window budget; small windows were never affected.
+
+### Added — live command output + changed-file diff stats (2026-12-03)
+
+- **Running commands stream their output on the tool card.** `runCommand` taps the
+  child's stdout/stderr (`runShell`'s new `onData`) and reports a rolling ~8KB tail
+  throttled to ~4 updates/sec through `onToolOutput` → a `toolStatus` running event
+  carrying `detail`. The card auto-opens while the command runs so a dev server or
+  test suite's progress is visible without clicking; on settle it collapses back to
+  the tidy chip unless the user touched the disclosure. Parallel commands each keep
+  their own tail; the final `done` event still carries the full capped result, so
+  transcripts and replay are unchanged.
+- **Changed-files bar shows diff stats.** The pinned "✎ N edited" bar now carries
+  per-file `+added −removed` line counts and a `+A −D` session total, computed by
+  `CheckpointManager.changedFilesWithStats` — snapshot baselines cover gitignored
+  and non-git files, `git show <tree>:<path>` covers the rest, and files over 400KB
+  or without a readable baseline degrade to the plain status badge.
+
+### Added — detach button + background-tasks popover (2026-12-02)
+
+- **Detach: a running turn collapses to a background-work card.** The new composer
+  button (minimize icon, visible only while the viewed session's turn runs) hides the
+  transcript and shows a card mirroring the live status line — verb, elapsed, tool-call
+  count — with a Reattach button. Pure view state: the run is host-side and keeps going,
+  finish notifications and session-switch toasts already cover the away case. On turn end
+  the card flips to "Finished — View result". Per-pane, so each session remembers its own
+  detach state across tab switches.
+- **Detach opens a fully independent pop-out window — and toggles back.** The detach
+  button sends `popOut`: the host creates a `WebviewPanel` running the same webview
+  bundle as a SECOND, independent view — it opens on the detached session but can
+  browse and drive any session without moving the sidebar (per-view session tracking
+  via an async-local dispatch context; `switchSession`/`newChat` replies are targeted
+  per view while all state broadcasts). Clicking detach again — or the card's
+  Reattach/View result — sends `closePopOut`, closing the window and restoring the
+  inline transcript. Toasts and approval notices respect "viewed in ANY window";
+  deleting a session re-homes every view watching it; panel titles track each view's
+  own session. `retainContextWhenHidden` keeps runs alive while the tab is hidden.
+- **/tasks badge and popover now update in realtime.** The registry gained an
+  `onChange` hook fired on every mutation — spawn, exit, stop, idle-kill — and the
+  provider subscribes per session from `makeAgentOpts`, pushing `backgroundTasks`
+  mid-turn instead of only at turn end or popover open. The popover's age labels
+  ("running 3m") also tick every 5s while open.
+- **/tasks popover: the session's background tasks, one click away.** A new toolbar button
+  (server icon + running-count badge) opens a popover listing this session's
+  `runCommand {"background":true}` tasks — command, status, age — with a Stop button per
+  running row. Fed by two new host messages (`listBackgroundTasks` /
+  `stopBackgroundTask` → `backgroundTasks`), always refetched on open and on turn end.
+  Same registry `/tasks` reads; stopping from the popover records "Stopped by the
+  /tasks popover." so the model sees who killed it.
+
+### Fixed — QA hardening pass on the new gates (2026-12-02)
+
+- **Review gate threshold counted tool calls, not files.** `changedFilesFrom` keys on
+  tool+path, so `writeFile` + `editFile` on ONE file produced two entries and faked a
+  multi-file turn — the gate (and its sub-agent cost) fired on single-file work. The gate
+  now dedupes by path; foundation scenario 32 pins it.
+- **Hook payloads over 8 KB arrived as invalid JSON.** The cap sliced the serialized
+  payload mid-structure, so a hook's `JSON.parse`/`jq` broke on exactly the large inputs
+  worth auditing. The bulky `input` field now drops to `'[truncated]'` — always valid JSON.
+- **Hook matchers silently missed real tool names.** TierMux tools are camelCase
+  (`writeFile`, `runCommand`…) and matching is case-sensitive — a Claude-Code-style
+  `Write` matcher matched nothing. The e2e now exercises real names, and the setting
+  description + hooks design doc name them explicitly.
+- **Policy-refusal classifier widened** for provider phrasings it missed — `safety
+  settings`/`safety guidelines` (Vertex/Gemini-style blocks) and `terms of service` —
+  which would otherwise have failed over and routed around the filter.
+
+### Added — independent review gate (L3) (2026-12-02)
+
+- **A fresh-context critic now reviews the diff before a multi-file turn ends.** Grounded
+  in arXiv 2610.34577 (*Rethinking Verification in Agent Harnesses*): independent review
+  is the best accuracy-per-cost verification layer (+3.9–6.6pp SWE-bench Verified at
+  ~1.0× cost), targeting exactly what exit codes cannot see — insufficient validation and
+  wrong/incomplete fixes. TierMux already had L0 (system-prompt instruction) and a strong
+  L2 (verify + lint + todo-audit gates); the built-in `review` agent existed but only ran
+  when the model chose `delegateTask`. Now the host runs it as a gate: agent mode, turns
+  that changed ≥2 files, skipped on abort/stuck/dismissed/provider-cut.
+- The turn's changed-file list goes to the read-only `review` sub-agent with a verdict
+  contract (`VERDICT: CLEAN|FINDINGS`); FINDINGS triggers ONE fix pass with the report —
+  the review is not re-run. Runs before the lint gate so review-fix edits are linted too.
+  Best-effort throughout: a dead reviewer yields no verdict and the turn ships unchanged.
+- `tiermux.agent.reviewGate` disables it (default on); outcome lands on
+  `AgentResult.reviewOutcome` and the persisted work report — the ResultCard stays silent,
+  matching the other gates' philosophy. Cost bound: one step-capped sub-agent call plus at
+  most one fix pass per qualifying turn.
+- Tests: foundation scenario 32 (8 assertions — findings→one fix pass, clean→no pass,
+  `reviewGate:false`, single-file skip, dead-reviewer survival).
+
+### Fixed — content-policy refusals no longer fail over (2026-12-02)
+
+- **A provider's content-policy refusal is now treated as the model's answer, not an outage.**
+  `isFailoverWorthy` used to rotate on every 400 — including moderation blocks
+  (`content_policy_violation`, `ResponsibleAIPolicyViolation`, "rejected as a result of our
+  safety system"), which meant Auto quietly shopped the same prompt across the whole chain
+  until some model answered — routing around a filter is how a filter gets bypassed, and a
+  refusal says nothing about the model's health. Policy refusals now surface verbatim: no
+  failover, no cooldown, no quarantine. Context-length 400s, upstream outages and every other
+  retryable status are unchanged; a `content_filter` finish_reason on a 200 stream is logged
+  (`rp.contentFilter`) instead of looking like an ordinary stop. Tests: 8 new assertions in
+  `test:e2e:routing-gates`.
+
+### Added — per-edit lint gate (2026-12-02)
+
+- **The project's own linter now runs on just the files a turn touched.** The verify gate
+  proves the project still works; the new lint gate (`src/agent/core/tools/workspace/lintCommand.ts`)
+  proves the edited files still pass the project's linter — the aider-style check TierMux was
+  missing. Detection is manifest-driven and silent when nothing honest exists: eslint and biome
+  for JS/TS (config AND installed bin both required — eslint without a config can only fail),
+  `pint --test` for Laravel PHP, `ruff check` for Python, `rubocop` for Ruby. Every detected
+  command is check-only by construction — never a formatter in fix mode, so a reformat cannot
+  exit non-zero and loop the fix rounds forever.
+- A non-zero exit feeds the findings back for up to `tiermux.agent.lintFixRounds` (default 1,
+  0 = report without retrying) same-routing fix rounds — the same TRY FIRST, EXPLAIN LAST shape
+  as the verify gate. `tiermux.agent.lintCommand` overrides detection ('auto'/'off'/verbatim,
+  `{files}` marks the file list). `commandApproval: "never"` and the dangerous-command
+  classifier apply exactly as they do to the verify command. Outcome lands on
+  `AgentResult.lintOutcome` and the persisted work report; the ResultCard stays silent either
+  way, matching the verify gate's philosophy.
+- Tests: `test:e2e:lint-detect` (24 assertions) plus foundation scenarios 28e–28g.
+- **`/tasks` slash command** — the user-side view of the background-task registry. The model
+  already had `taskOutput {list,read,stop}`; now `/tasks` lists this session's background
+  tasks (dev servers, watchers, long builds) with status and age, `/tasks stop <id>` kills one,
+  and `/tasks stop-all` kills every running one — no model call spent. Listed in the slash
+  autocomplete.
+- **Lifecycle hooks (MVP)** — deterministic shell commands fired on agent events, no model
+  involved (`src/hooks/hooks.ts`, design: `docs/HOOKS_DESIGN_2026-12-02.md`). Two config
+  surfaces: `.tiermux/hooks.json` in a project (consent-gated — one modal per file content,
+  keyed by hash, editing re-asks) and the `tiermux.agent.hooks` setting (user-level, always
+  trusted). MVP events: `PreToolUse` (exit code 2 blocks the call and its stderr becomes the
+  tool error the model reads; other non-zero exits warn), `PostToolUse` (observe-only), and
+  `SessionStart` (output lands as transcript notices, once per session). Tool-name glob
+  matching, per-hook `timeoutMs` (default 10s, cap 60s), JSON event payload on stdin
+  (`{event, tool, input, sessionId, cwd}`, capped at 8KB). Hooks wrap the ToolSet outside the
+  read-dedupe layer so a denied call is never served from cache; `commandApproval: "never"`
+  disables the whole surface. Sub-agent calls are not hooked. Test: `test:e2e:hooks`.
+
 ## [3.0.8] — 2026-12-08
 
 ### Fixed — a command-timeout setting that did nothing (2026-12-08)
@@ -55,6 +199,7 @@ All notable changes to TierMux are documented here. The format is loosely
   when the engine stops for no progress, or on Stop. `0` still means "always wait for me", and a
   positive number is still a hard cap. Each round is still gated on work — files changed or a todo
   completed — so a turn that is merely chatting with itself stops immediately.
+
 
 ### Changed — AI SDK 7.0.181 (2026-11-24)
 

@@ -22,6 +22,8 @@ import { getMcpManager } from './tools/mcp/manager';
 import { makeRepairViaModelSelfCorrection } from './repair';
 import { compactIfNeeded, ageToolOutputs } from './compact';
 import { resolveVerifyCommand, runVerifyCommand } from './tools/workspace/verifyCommand';
+import { resolveLintCommand, runLintCommand } from './tools/workspace/lintCommand';
+import { loadApprovedHooks, createHookRunner, withToolHooks } from '../../hooks/hooks';
 import { capMiddle } from './tools/capOutput';
 import { resolvePolicy, policyFromSettings } from '../../permissions/policy';
 import { recordOutcome, findCatalogModel, peekTopModel } from '../../router/picker';
@@ -275,6 +277,18 @@ const DEFAULT_AUDIT_TODOS = true;
  *  tiers a second one rarely fixed what the first did not — it just doubled the wait. */
 const DEFAULT_VERIFY_FIX_ROUNDS = 1;
 
+/** Fix-and-recheck rounds after the per-edit lint command fails — same bounded shape as the
+ *  verify gate's, one notch tighter: a linter's findings are cheaper to fix but also more
+ *  often stylistic, so the default stays at one round. `tiermux.agent.lintFixRounds` overrides. */
+const DEFAULT_LINT_FIX_ROUNDS = 1;
+
+/** Independent review gate (L3): on by default — `tiermux.agent.reviewGate` disables it.
+ *  Fires only on multi-file turns: a one-file edit is usually small enough that the
+ *  mechanical gates already cover it, and the critic's cost is justified where a diff
+ *  crosses file boundaries. */
+const DEFAULT_REVIEW_GATE = true;
+const REVIEW_MIN_FILES = 2;
+
 /** Identical failing tool call this many times IN A ROW ⇒ not progressing. Three, not two: one
  *  legitimate retry after a re-read is still a decision; a third identical failure is not. */
 const REPEAT_FAILURE_LIMIT = 3;
@@ -437,7 +451,7 @@ export async function runTurn(_router: unknown, opts: AgentOpts): Promise<AgentR
   /** The task list as it stands: inherited on a Continue, replaced by each todoWrite. Drives
    *  the audit gate and the caller's remaining-items note. */
   let lastTodos: TodoItem[] | undefined = opts.todos;
-  const tools: ToolSet = dedupeReads(buildV3ToolSet(opts.mode, {
+  const deduped = dedupeReads(buildV3ToolSet(opts.mode, {
     abortSignal: opts.abortSignal,
     sessionId: opts.sessionId,
     requestId: opts.requestId,
@@ -451,6 +465,7 @@ export async function runTurn(_router: unknown, opts: AgentOpts): Promise<AgentR
     },
     onPlanProposed: (plan) => { proposedPlan = plan; },
     skills: opts.skills,
+    onToolOutput: opts.onToolOutput,
     // Call-time vision probe for browserVerify's screenshot gate. `served` (declared below,
     // updated by onModelSelected) is the model that LAST settled a step — failover can switch
     // models mid-session, so the gate must read the live one, not a session-start snapshot.
@@ -464,6 +479,17 @@ export async function runTurn(_router: unknown, opts: AgentOpts): Promise<AgentR
       diagLog('engine.stuck', `${sig.slice(0, 80)} repeated ${count}× — stopping the turn (resumable)`);
     }
   });
+
+  // Hooks wrap OUTSIDE dedupeReads: a hook-denied call must not be served from the read cache,
+  // and PostToolUse observes every real execution. Consent-gated project hooks + always-trusted
+  // user hooks; commandApproval:'never' disables the whole surface inside createHookRunner.
+  const hookRunner = createHookRunner({
+    hooks: loadApprovedHooks({ projectApproved: opts.hooksApproved === true }),
+    sessionId: opts.sessionId,
+    signal: opts.abortSignal,
+    onWarning: opts.onWarning,
+  });
+  const tools: ToolSet = hookRunner ? withToolHooks(deduped, hookRunner) : deduped;
 
   const model: LanguageModel = modelOverride ?? createRouterProvider({
     effort: opts.effort,
@@ -499,6 +525,7 @@ export async function runTurn(_router: unknown, opts: AgentOpts): Promise<AgentR
       usageOut += info.outputTokens || 0;
       lastContextTokens = info.inputTokens || lastContextTokens;
       opts.usageSink?.({ inputTokens: info.inputTokens, outputTokens: info.outputTokens, contextTokens: info.inputTokens, model: info.model, pass: turnPass });
+      opts.onTokens?.(usageOut);
     },
   });
 
@@ -617,18 +644,42 @@ export async function runTurn(_router: unknown, opts: AgentOpts): Promise<AgentR
    *  which put it in front of step 1 (close-loop). Cleared at each pass start — a pass that ended
    *  has already folded its own. */
   const steeredForStep = new Map<number, ModelMessage[]>();
+  // Remake-consumed steers: delivered into the step already in flight at steer time (interrupt
+  // retry) — no later step acknowledges them structurally.
+  const remadeSteerSteps = new Set<number>();
+  let stepsStartedThisPass = 0;
+  /** Delivered-but-unconsumed steers (pass ended before their step) — captured in onEnd. */
+  let unconsumedSteer: ModelMessage[] = [];
+  /** Texts pulled back while their steer was pending — next prepareStep drops them. */
+  const cancelledSteer: string[] = [];
+  const cancelSteer = (text: string): void => { cancelledSteer.push(text); };
+  const userMsgText = (m: ModelMessage): string | undefined => {
+    if (m.role !== 'user') return undefined;
+    const c = (m as { content?: unknown }).content;
+    if (typeof c === 'string') return c;
+    if (Array.isArray(c)) return c.filter((p) => (p as { type?: string }).type === 'text').map((p) => (p as { text?: string }).text ?? '').join('');
+    return undefined;
+  };
   const steeredBefore = (step: StepResult<ToolSet>): ModelMessage[] => steeredForStep.get(step.stepNumber) ?? [];
   const steer = async (text: string): Promise<boolean> => {
     const s = steering;
     if (!s) return false;
-    const outcome = await s.steer(text);
+    // interrupt: remake a no-output call at once instead of waiting out TTFT (live repro
+    // 2026-12-12: steer sat queued through thinking). Running tools are never interrupted.
+    // Remake check uses the in-flight step at CALL time — the outcome resolves only after the
+    // retry's prepareStep has already bumped the counter.
+    const inFlightAtSteer = stepsStartedThisPass - 1;
+    const outcome = await s.steer(text, { interrupt: true });
     if (outcome.type !== 'delivered') return false;
     steeredForStep.set(outcome.stepNumber, [...(steeredForStep.get(outcome.stepNumber) ?? []), outcome.message]);
+    if (outcome.stepNumber === inFlightAtSteer) remadeSteerSteps.add(outcome.stepNumber);
     return true;
   };
   const runPass = (messages: ModelMessage[]) => {
     turnPass++;
     steeredForStep.clear();
+    remadeSteerSteps.clear();
+    stepsStartedThisPass = 0;
     // Per-PASS state, reset here so onChunk can close over it. Leaking it across passes fired
     // a second onRetractDraft for an already-retracted draft (exitPlanMode.e2e plan-gap case).
     narrationSinceToolCall = false;
@@ -668,6 +719,7 @@ export async function runTurn(_router: unknown, opts: AgentOpts): Promise<AgentR
       repairToolCall: repair,
       prepareStep: ({ messages, stepNumber }) => {
         stepStartAt.set(stepNumber, Date.now());
+        stepsStartedThisPass++;
         const profile = currentProfile();
         const offer = profile.contextWindow <= SMALL_WINDOW_MAX
           ? Object.keys(tools).filter((t) => !COORDINATION_TOOLS.includes(t))
@@ -688,7 +740,22 @@ export async function runTurn(_router: unknown, opts: AgentOpts): Promise<AgentR
         }
         const compaction = compactIfNeeded(aging.messages ?? messages, profile.pruneTarget);
         const stepMessages = compaction.messages ?? aging.messages;
-        const baseMessages: ModelMessage[] = stepMessages ?? messages;
+        let baseMessages: ModelMessage[] = stepMessages ?? messages;
+        // Pulled-back steers are dropped here; the SDK then resolves them not-delivered.
+        let filteredSteer = false;
+        if (cancelledSteer.length) {
+          const counts = new Map<string, number>();
+          for (const t of cancelledSteer) counts.set(t, (counts.get(t) ?? 0) + 1);
+          cancelledSteer.length = 0;
+          const before = baseMessages.length;
+          baseMessages = baseMessages.filter((m) => {
+            const tx = userMsgText(m);
+            const n = tx !== undefined ? counts.get(tx) ?? 0 : 0;
+            if (n > 0) { counts.set(tx as string, n - 1); return false; }
+            return true;
+          });
+          filteredSteer = baseMessages.length !== before;
+        }
         if (budgetWrapUp) {
           return {
             messages: [...baseMessages, { role: 'user' as const, content: BUDGET_WRAPUP }],
@@ -703,7 +770,7 @@ export async function runTurn(_router: unknown, opts: AgentOpts): Promise<AgentR
           };
         }
         return {
-          ...(stepMessages ? { messages: baseMessages } : {}),
+          ...(stepMessages || filteredSteer ? { messages: baseMessages } : {}),
           ...(forceAnswer ? { toolChoice: 'none' as const } : {}),
           // forcePlan's activeTools wins over the small-window offer: on this one step the turn
           // has to close, and every tool outside PLAN_CLOSERS is a way not to.
@@ -876,18 +943,24 @@ export async function runTurn(_router: unknown, opts: AgentOpts): Promise<AgentR
           : steeredAnswers.length > 1
             ? steeredAnswers.join('\n\n')
             : [...steps].reverse().find((s) => s.text?.trim())?.text ?? '';
+        const doneSteps = new Set(steps.map((s) => s.stepNumber));
+        const lastDone = steps.length ? Math.max(...doneSteps) : -1;
+        // Leftovers for the steer-leftover pass: delivered for a step that never ran, or into a
+        // remade final step (live repro 2026-12-12) — host already echoed them, don't drop.
+        const leftoverKeys = new Set([...steeredForStep.keys()].filter((n) => !doneSteps.has(n) || (n === lastDone && remadeSteerSteps.has(n))));
         outcome = {
           finishReason: fr,
           text: passText || outcome.text,
-          responseMessages: [...outcome.responseMessages, ...steps.flatMap((s) => [...steeredBefore(s), ...stepMessages(s)])],
+          responseMessages: [...outcome.responseMessages, ...steps.flatMap((s) => [...(leftoverKeys.has(s.stepNumber) ? [] : steeredBefore(s)), ...stepMessages(s)])],
         };
+        unconsumedSteer = [...leftoverKeys].flatMap((n) => steeredForStep.get(n) ?? []);
         steeredForStep.clear();
       },
     });
     // Announced only once the loop exists — a steer sent before that has nothing to take it.
     if (!steerAnnounced) {
       steerAnnounced = true;
-      opts.onSteerReady?.(steer);
+      opts.onSteerReady?.(steer, cancelSteer);
     }
     return result;
   };
@@ -994,6 +1067,25 @@ export async function runTurn(_router: unknown, opts: AgentOpts): Promise<AgentR
       workMessages: [],
       changedFiles: [],
     };
+  }
+
+  // STEER LEFTOVER — pass ended with a steer the SDK called delivered but no step consumed
+  // (live repro 2026-12-12: steered bubble, no reply). One mechanical pass over
+  // responseMessages + the leftover user messages; pending-input delivery, not a recovery
+  // continuation — `continued` untouched, runs at most once.
+  if (unconsumedSteer.length && !interrupted && !askDismissed && !opts.abortSignal?.aborted) {
+    diagLog('engine.steerLeftover', `${unconsumedSteer.length} unconsumed steered message(s) at pass end — one delivery pass`);
+    const priorText = outcome.text;
+    const pendingSteer = unconsumedSteer;
+    unconsumedSteer = [];
+    try {
+      await runPass([...modelMessages, ...outcome.responseMessages, ...pendingSteer])
+        .consumeStream({ onError: passError('steerLeftover') })
+        .then(settleUnsettled, (e: unknown) => { settleUnsettled(); throw e; });
+    } catch {
+      // Keep pass-1 output; settleUnsettled folded what finished.
+    }
+    keepSummary(priorText);
   }
 
   // CONTINUATION NUDGE — ONE continuation when the turn ends without closing, on wire-level
@@ -1233,6 +1325,118 @@ export async function runTurn(_router: unknown, opts: AgentOpts): Promise<AgentR
     }
   }
 
+  // ── REVIEW GATE (L3) — an independent read-only critic reads the diff after the mechanical
+  // gates pass. arXiv 2610.34577 ("Rethinking Verification in Agent Harnesses"): independent
+  // review is the best accuracy-per-cost verification layer (+3.9–6.6pp SWE-bench Verified at
+  // ~1.0× baseline cost), and the failure classes it targets — insufficient validation (12.8%)
+  // and wrong/incomplete fixes (32.9%) — are exactly what a verify/lint exit code cannot see:
+  // they prove the project still works, not that the change is right. Same bounded shape as
+  // the audit gate: agent mode, multi-file turns only, one read-only sub-agent, ONE fix pass,
+  // and it must never lose the turn. Runs BEFORE the lint gate so review-fix edits are linted
+  // too — the lint verdict then always describes the final state.
+  let reviewOutcome: AgentResult['reviewOutcome'];
+  // changedFilesFrom keys on tool+path, so writeFile+editFile on ONE file yields two entries —
+  // the multi-file threshold must count distinct paths or a single-file turn pays for a review.
+  const reviewFiles = [...changedFilesFrom(toChatMessages(outcome.responseMessages))
+    .reduce((m, f) => m.set(f.path, f), new Map<string, { path: string; status: 'created' | 'modified' | 'deleted' }>())
+    .values()];
+  if ((opts.reviewGate ?? DEFAULT_REVIEW_GATE) && opts.mode === 'agent' && reviewFiles.length >= REVIEW_MIN_FILES
+    && !opts.abortSignal?.aborted && !stuckSignature && !askDismissed && !providerCut()) {
+    try {
+      const list = reviewFiles.map((f) => `- ${f.path} (${f.status})`).join('\n');
+      const review = await runSubagent({
+        task: `This turn changed these files:\n${list}\n\n`
+          + 'Review the changes for defects — start from the diff (git diff is read-only and allowed), then read enough '
+          + 'surrounding code to judge. Rank findings by severity and lead with them; for each give path:line, what is '
+          + 'wrong, and the concrete input or state that makes it go wrong. A finding you cannot make fail is a question, '
+          + 'not a finding. If you find nothing, say that plainly.\n\n'
+          + 'End your report with a line exactly of the form "VERDICT: CLEAN" or "VERDICT: FINDINGS".',
+        agent: 'review',
+        sessionId: opts.sessionId,
+        requestId: opts.requestId,
+        abortSignal: opts.abortSignal,
+      });
+      const report = review.summary;
+      const verdict = [...report.matchAll(/VERDICT:\s*(CLEAN|FINDINGS)/gi)].at(-1)?.[1]?.toUpperCase();
+      if (verdict === 'CLEAN') {
+        reviewOutcome = 'clean';
+        diagLog('engine.review', `${reviewFiles.length} changed file(s) → clean`);
+      } else if (verdict === 'FINDINGS') {
+        reviewOutcome = 'findings';
+        diagLog('engine.review', `${reviewFiles.length} changed file(s) → findings, one fix pass`);
+        if (!opts.abortSignal?.aborted) {
+          const beforeReview = outcome.text;
+          await runPass([
+            ...modelMessages,
+            ...outcome.responseMessages,
+            {
+              role: 'user',
+              content: 'A read-only review of your changes found defects. Fix them now, then stop — the review is not '
+                + 're-run. Do not revert unrelated work; if a finding is wrong, say why in one line and stop.\n\n'
+                + capMiddle(report, 6_000),
+            },
+          ]).consumeStream({ onError: passError('reviewFix') }).then(settleUnsettled, (e: unknown) => { settleUnsettled(); throw e; });
+          keepSummary(beforeReview);
+        }
+      } else {
+        diagLog('engine.review', `${reviewFiles.length} changed file(s) → no verdict, gate skipped`);
+      }
+    } catch {
+      // The review is best-effort: it must never lose the turn's real work.
+    }
+  }
+
+  // ── LINT GATE — the same mechanical family as the verify gate (invariant 8): a linter's
+  // exit code on the files THIS turn touched is the trigger, never answer quality; bounded
+  // fix rounds; a linter that cannot run is "no signal", never a failure. Runs AFTER the audit
+  // and review gates so verify-fix, audit-fix and review-fix edits are linted too —
+  // changedFilesFrom is recomputed on the accumulated transcript, which already holds every
+  // pass's tool calls.
+  let lintOutcome: AgentResult['lintOutcome'];
+  let lintCmd: string | undefined;
+  let lintRounds = 0;
+  if (opts.mode === 'agent' && !opts.abortSignal?.aborted && !stuckSignature && !askDismissed && !providerCut()) {
+    const lint = resolveLintCommand(changedFilesFrom(toChatMessages(outcome.responseMessages)));
+    if (lint) {
+      lintCmd = lint.command;
+      const maxLintRounds = Math.max(0, opts.lintFixRounds ?? DEFAULT_LINT_FIX_ROUNDS);
+      let run = await runLintCommand(lint.command, opts.abortSignal);
+      diagLog('engine.lint', `${lint.files.length} file(s) via \`${lint.command}\` → ${run.ok === null ? 'no signal' : run.ok ? 'clean' : 'FAILED'}`);
+      while (run.ok === false && lintRounds < maxLintRounds && !opts.abortSignal?.aborted) {
+        lintRounds++;
+        diagLog('engine.lintFix', `round ${lintRounds}/${maxLintRounds} — feeding the findings back`);
+        const beforeLintFix = outcome.text;
+        try {
+          await runPass([
+            ...modelMessages,
+            ...outcome.responseMessages,
+            {
+              role: 'user',
+              // Same TRY FIRST, EXPLAIN LAST shape as the verify-fix round: only the final
+              // round asks for the one-sentence verdict (see the comment there, 2026-09-17).
+              content: lintRounds < maxLintRounds
+                ? `The linter reported problems in files you changed. Fix them, then stop — `
+                  + 'it is re-run automatically. Do not revert your work, do not re-run the command yourself, '
+                  + `and do not explain the findings yet.\n\nOutput:\n${capMiddle(run.output, 6_000)}`
+                : `The linter still reports problems and this is the last attempt. If you can fix them, do so. `
+                  + 'Otherwise reply with ONE sentence saying why they remain — no preamble, no restating what you changed, '
+                  + `no advice. Do not revert your work and do not re-run the command yourself.\n\nOutput:\n${capMiddle(run.output, 6_000)}`,
+            },
+          ]).consumeStream({ onError: passError('lintFix') }).then(settleUnsettled, (e: unknown) => { settleUnsettled(); throw e; });
+        } catch {
+          break; // a failed lint round must not lose the turn's real work
+        }
+        keepSummary(beforeLintFix);
+        run = await runLintCommand(lint.command, opts.abortSignal);
+        diagLog('engine.lint', `after fix round ${lintRounds}: ${run.ok === null ? 'no signal' : run.ok ? 'clean' : 'still failing'}`);
+      }
+      lintOutcome = run.ok === true ? 'passed' : run.ok === false ? 'failed' : undefined;
+    }
+  }
+
+  // Steer residue from a later pass: keep in history (next turn sees it), never drop silently.
+  if (unconsumedSteer.length) outcome.responseMessages.push(...unconsumedSteer);
+
   const workMessages = toChatMessages(outcome.responseMessages);
   // A turn cut by the step cap or by no-progress is NOT finished: `paused` shows the Continue
   // button and stopReason names the stop. `stuck` outranks `budget` (the more specific fact).
@@ -1252,6 +1456,8 @@ export async function runTurn(_router: unknown, opts: AgentOpts): Promise<AgentR
     ...(verifyCmd ? { verifyCmd } : {}),
     fixRounds,
     ...(auditOutcome ? { auditOutcome } : {}),
+    ...(lintOutcome ? { lintOutcome, ...(lintCmd ? { lintCmd } : {}), ...(lintRounds ? { lintRounds } : {}) } : {}),
+    ...(reviewOutcome ? { reviewOutcome } : {}),
     changedFiles: changedFiles.map((f) => ({
       path: f.path,
       status: (f.status === 'created' ? 'A' : f.status === 'deleted' ? 'D' : 'M') as 'A' | 'M' | 'D',
@@ -1290,6 +1496,8 @@ export async function runTurn(_router: unknown, opts: AgentOpts): Promise<AgentR
     changedFiles,
     ...(verifyOutcome ? { verifyOutcome } : {}),
     ...(auditOutcome ? { auditOutcome } : {}),
+    ...(lintOutcome ? { lintOutcome } : {}),
+    ...(reviewOutcome ? { reviewOutcome } : {}),
     ...(workReport ? { workReport } : {}),
     ...(stopReason ? { stopReason, paused: true } : {}),
     ...(proposedPlan ? { plan: proposedPlan } : {}),

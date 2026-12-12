@@ -60,6 +60,7 @@
     "src/agent/core/tools/workspace/dependencyTree.ts",
     "src/agent/core/tools/workspace/designLint.ts",
     "src/agent/core/tools/workspace/verifyCommand.ts",
+    "src/agent/core/tools/workspace/lintCommand.ts",
     "src/agent/core/tools/workspace/symbolGraph.ts",
     "src/agent/core/tools/workspace/minimatch.d.ts",
     "src/agent/core/tools/network/fetchUrl.ts",

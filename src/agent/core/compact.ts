@@ -79,8 +79,9 @@ const AGE_MIN_CHARS = 2_000;
 
 /** Most recent tool messages kept verbatim whatever the budget. 1 → 3 (2026-09-05): with one,
  *  "read A, read B, edit A" had already stubbed A's content by the edit step while
- *  editFile.search must match it byte-for-byte. */
-const KEEP_RECENT_TOOL_MESSAGES = 3;
+ *  editFile.search must match it byte-for-byte. 3 → 8 (2026-12-12): at 3, exploration turns
+ *  stubbed files minutes later and the model paid a re-read round-trip per file. */
+const KEEP_RECENT_TOOL_MESSAGES = 8;
 
 /** toolCallId → the ARGUMENTS that produced the result. The args live on the assistant
  *  message's `tool-call` part, not on the tool-result part (reading them there yielded stubs
@@ -166,7 +167,7 @@ export function ageToolOutputs(messages: ModelMessage[], minChars = AGE_MIN_CHAR
       stubbedChars += text.length;
       touched = true;
       const input = inputById.get(String(part.toolCallId ?? ''));
-      const stub = `[${ageInputSummary(String(part.toolName ?? 'tool'), input)} — ${(text.length).toLocaleString()} chars / ${text.split('\n').length} lines returned in an earlier step; output elided to keep the prompt small. Re-run the tool (narrower, if needed) to see it again.]`;
+      const stub = `[${ageInputSummary(String(part.toolName ?? 'tool'), input)} — ${(text.length).toLocaleString()} chars / ${text.split('\n').length} lines returned in an earlier step; output elided to keep the prompt small. Work from this summary if it suffices; re-run narrower only for exact bytes still needed — never the same whole read again.]`;
       over -= estimateTextTokens(text) - estimateTextTokens(stub);
       return { ...part, output: { type: 'text', value: stub } };
     });

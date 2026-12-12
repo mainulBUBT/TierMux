@@ -147,6 +147,51 @@ body {
    .turn children stack exactly as they did when .turn was a direct child of .thread. */
 .session-pane { display: flex; flex-direction: column; gap: 6px; }
 .session-pane.hidden { display: none; }
+/* /tasks popover — floats above the input-wrap like .ac-pop, right-aligned under its button. */
+.tasks-pop {
+  position: absolute; right: 8px; bottom: calc(100% + 6px); z-index: 60;
+  width: 380px; max-width: calc(100% - 16px); max-height: 320px; overflow-y: auto;
+  display: flex; flex-direction: column; gap: 2px;
+  padding: 8px; border-radius: var(--radius);
+  border: 1px solid var(--vscode-panel-border);
+  background: var(--vscode-editorWidget-background, var(--vscode-sideBar-background));
+  box-shadow: 0 4px 16px rgba(0,0,0,.25);
+}
+.tasks-pop.hidden { display: none; }
+.tasks-pop-head { font-size: 11px; font-weight: 600; padding: 2px 4px 6px; opacity: .8; }
+.tasks-pop-empty { font-size: 12px; opacity: .65; padding: 6px 4px; line-height: 1.45; }
+.tasks-row {
+  display: flex; align-items: center; gap: 8px;
+  padding: 5px 6px; border-radius: 6px; font-size: 12px;
+}
+.tasks-row:hover { background: var(--tm-hover-toolbar); }
+.tasks-glyph { flex: 0 0 auto; width: 12px; text-align: center; }
+.tasks-running { color: var(--vscode-testing-iconPassed, #4ec9b0); }
+.tasks-exited { color: var(--vscode-foreground); opacity: .6; }
+.tasks-killed, .tasks-idle-timeout { color: var(--vscode-errorForeground, #f14c4c); opacity: .8; }
+.tasks-cmd {
+  flex: 1 1 auto; min-width: 0; font-family: var(--vscode-editor-font-family, monospace);
+  font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.tasks-state { flex: 0 0 auto; font-size: 11px; opacity: .65; white-space: nowrap; }
+.tasks-stop {
+  flex: 0 0 auto; font-size: 11px; cursor: pointer; padding: 1px 8px; border-radius: 8px;
+  background: transparent; color: var(--vscode-foreground);
+  border: 1px solid var(--vscode-panel-border);
+}
+.tasks-stop:hover { background: var(--tm-hover-toolbar); }
+.tasks-badge {
+  position: absolute; top: -3px; right: -3px;
+  min-width: 11px; height: 11px; padding: 0 2px; border-radius: 6px;
+  font-size: 8px; font-weight: 700; line-height: 11px; text-align: center;
+  background: var(--tm-accent); color: var(--vscode-button-foreground, #fff);
+}
+/* updateTasksBadge() shows the toolbar tasks icon + badge ONLY while a background
+   task is actually running, toggled via .hidden — these rules are what make that
+   toggle work (there is no bare .hidden rule in this stylesheet; .icon-btn's
+   display:inline-flex otherwise wins and the icon sat there with a 0 badge). */
+#btn-tasks.hidden, .tasks-badge.hidden { display: none; }
+.icon-btn { position: relative; }
 /* Each turn groups a user command with its reply/replies. Bounding the turn is what
    makes the sticky .msg.user below actually work: a command pins at top only while you
    scroll THIS turn, then scrolls away so the next command takes over — instead of every
@@ -228,6 +273,12 @@ body {
 .msg-meta { flex: 0 0 auto; display: flex; align-items: center; gap: 4px; color: var(--tm-fg-dim); }
 .msg.user:hover .msg-meta { color: var(--vscode-descriptionForeground); }
 .ts { font-size: 11px; white-space: nowrap; }
+.msg-steered {
+  font-size: 9px; font-weight: 600; letter-spacing: .02em; white-space: nowrap;
+  padding: 1px 5px; border-radius: 7px;
+  color: var(--vscode-charts-blue, #3794ff);
+  background: color-mix(in srgb, var(--vscode-charts-blue, #3794ff) 14%, transparent);
+}
 .m-ic {
   background: transparent; border: none; color: inherit; cursor: pointer;
   padding: 2px; border-radius: 4px; opacity: .8; display: inline-flex; align-items: center;
@@ -235,9 +286,13 @@ body {
 .m-ic:hover { background: var(--tm-hover-toolbar); opacity: 1; }
 .m-ic.ok { color: var(--tm-status-done); }
 .m-ic.on { color: var(--vscode-focusBorder); opacity: 1; }
-.msg-foot { display: flex; align-items: center; gap: 8px; margin-top: 5px; font-size: 10px; }
-.foot-left { display: inline-flex; align-items: center; gap: 10px; min-width: 0; color: var(--tm-fg-dim); }
-.foot-model { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* flex-wrap: a long "provider/model:free" name + token stats can't always fit beside the
+   action buttons in a narrow sidebar — without wrap the unshrinkable .foot-stat nowrap
+   content overflowed .foot-left and painted UNDER the copy/feedback buttons. Wrapping drops
+   .foot-acts to its own line instead of overlapping. */
+.msg-foot { display: flex; align-items: center; gap: 2px 8px; flex-wrap: wrap; margin-top: 5px; font-size: 10px; }
+.foot-left { display: inline-flex; align-items: center; gap: 4px 10px; flex-wrap: wrap; min-width: 0; color: var(--tm-fg-dim); }
+.foot-model { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 /* Icon-led stats: [icon][value]. The whole info line stays the footer's muted gray,
    exactly as it read before the chips existed — nothing here is white or accent-tinted. */
 .foot-stat { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; font-size: 10px; color: var(--tm-fg-dim); }
@@ -265,7 +320,7 @@ body {
    tool row — the .flow gap stops applying once rows move inside the summary, which is why
    they used to stack 2px apart (user direction: "before thought and after should add gap,
    also in tools, same gap"). Also makes the whole summary row the click target. */
-.work-summary { margin: 0 0 6px; display: flex; flex-direction: column; gap: var(--tm-gap-sm, 4px); }
+.work-summary { margin: 0 0 6px; display: flex; flex-direction: column; gap: var(--tm-gap-sm, 4px); animation: fadeSlideIn .25s ease both; }
 .work-sum-label {
   list-style: none; cursor: pointer;
   display: inline-flex; align-items: center;
@@ -304,8 +359,10 @@ details[open].work-summary > .work-sum-label { color: var(--tm-fg, var(--vscode-
 /* Live "agent is working" header — spinner + current action + elapsed seconds.
    Shown in-stream above each reply while the run is active; hidden once the
    answer streams in (the "Worked for Ns" disclosure then takes over). */
-.agent-status { display: flex; align-items: center; gap: 7px; font-size: 12px; opacity: .85; padding: 2px 2px 4px; }
+.agent-status { display: flex; align-items: center; gap: 7px; font-size: 12px; opacity: .85; padding: 2px 2px 4px; transition: opacity .25s ease; }
 .agent-status.hidden { display: none; }
+/* Fade-out phase before .hidden drops the row from layout (finalize). */
+.agent-status.hiding { opacity: 0; }
 /* Single-glyph spinner — Claude-Code-style. Cycles a star via ::before content (Chromium
    webview supports animating `content`). Calmer than bouncing dots. */
 .agent-spin { flex: 0 0 auto; width: 1.1em; text-align: center; opacity: .85; color: var(--tm-accent); }
@@ -319,37 +376,16 @@ details[open].work-summary > .work-sum-label { color: var(--tm-fg, var(--vscode-
   83%  { content: '✶'; }
   100% { content: '✢'; }
 }
-/* Three bouncing dots — the classic "is typing" indicator, shown beside the rolling
-   thinking verb. Calmer-weight version: small, slow, staggered. */
-.agent-dots { flex: 0 0 auto; display: inline-flex; gap: 3px; align-items: center; margin-right: 1px; }
-.agent-dots span {
-  width: 4px; height: 4px; border-radius: 50%;
-  background: var(--vscode-textLink-foreground, #4daafc);
-  opacity: .5;
-  animation: agent-dot-bounce 1.2s infinite ease-in-out;
-}
-.agent-dots span:nth-child(2) { animation-delay: .15s; }
-.agent-dots span:nth-child(3) { animation-delay: .3s; }
-@keyframes agent-dot-bounce {
-  0%, 80%, 100% { transform: translateY(0) scale(.7); opacity: .35; }
-  40%           { transform: translateY(-3px) scale(1);  opacity: 1; }
-}
-/* Blinking block caret that trails the verb while it's being "written" (thinking phase).
-   Toggled via the .hidden class from JS when a tool verb or "Responding…" takes over. */
-.agent-caret {
-  margin-left: 1px; font-weight: 600;
-  color: var(--tm-accent);
-  animation: agent-caret-blink 1s steps(1) infinite;
-}
-.agent-caret.hidden { display: none; }
-@keyframes agent-caret-blink { 50% { opacity: 0; } }
-/* Label keeps its plain text colour (user direction 2026-09-04: "color ager tai") — the
-   accent stays on the spinner ✻ and caret only; tinting the words themselves too made the
-   whole status line read as one colored block. */
+
+
+/* Plain colour, no pulse — calm latest-style line; motion = spinner glyph + verb crossfade. */
 .agent-label { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .agent-model { flex: 1 1 auto; min-width: 0; margin-left: 8px; color: var(--tm-fg-dim); font-weight: 400; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .agent-model:empty { display: none; }
-.agent-elapsed { flex: 0 0 auto; color: var(--tm-fg-dim); font-variant-numeric: tabular-nums; font-size: 11px; }
+/* Reserved slots — values appearing never shifts the row. */
+.agent-elapsed { flex: 0 0 auto; min-width: 4ch; color: var(--tm-fg-dim); font-variant-numeric: tabular-nums; font-size: 11px; }
+.agent-tokens { flex: 0 0 auto; min-width: 9ch; color: var(--tm-fg-dim); font-variant-numeric: tabular-nums; font-size: 11px; }
+.agent-esc { flex: 0 0 auto; color: var(--tm-fg-dim); font-size: 11px; opacity: .7; }
 /* AI-SDK-Elements-style code card: header bar (lang + copy) sits directly on top of the code,
    the two share one rounded border so they read as a single block. */
 .code-block-wrap {
@@ -1032,6 +1068,12 @@ details[open].reasoning summary::before { content: '▾ '; }
 .changed-bar .cb-badge.cp-created { background: var(--vscode-testing-iconPassed, #2e7d32); }
 .changed-bar .cb-badge.cp-modified { background: var(--vscode-charts-blue, #3794ff); }
 .changed-bar .cb-badge.cp-deleted { background: var(--vscode-errorForeground, #c33); }
+.changed-bar .cb-stat {
+  flex: 0 0 auto; font-size: 10px; font-weight: 600; font-variant-numeric: tabular-nums;
+  display: inline-flex; gap: 4px; margin-left: 2px;
+}
+.changed-bar .cb-stat .cb-add { color: var(--vscode-testing-iconPassed, #2e7d32); }
+.changed-bar .cb-stat .cb-del { color: var(--vscode-errorForeground, #c33); }
 
 /* Settings → Others tab */
 .others-section { display: flex; flex-direction: column; gap: 6px; padding: 4px 2px; }
@@ -1219,7 +1261,8 @@ details[open].reasoning summary::before { content: '▾ '; }
   border-color: var(--vscode-focusBorder);
 }
 .input-wrap textarea {
-  width: 100%; resize: none; min-height: 44px; max-height: 220px; overflow-y: auto;
+  /* 220px mirrors autoGrow() in main.ts; 40vh caps it on short panels. */
+  width: 100%; resize: none; min-height: 44px; max-height: min(220px, 40vh); overflow-y: auto;
   background: transparent; color: var(--vscode-input-foreground);
   border: none; outline: none; padding: 2px 4px; font-family: inherit; font-size: inherit;
 }
@@ -1228,9 +1271,14 @@ details[open].reasoning summary::before { content: '▾ '; }
    picker, attach) shrinks first, the right group (toggles/send) stays fixed-size and pinned
    to the end. */
 .toolbar { display: flex; align-items: center; flex-wrap: nowrap; gap: 6px; min-width: 0; }
-.tgroup { display: flex; align-items: center; flex-wrap: nowrap; gap: 4px; min-width: 0; }
+.tgroup { display: flex; align-items: center; flex-wrap: nowrap; gap: 6px; min-width: 0; }
 .tgroup:not(.right) { flex: 1 1 auto; min-width: 0; }
-.tgroup.right { margin-left: auto; flex: 0 0 auto; }
+.tgroup.right { margin-left: auto; flex: 0 0 auto; gap: 8px; }
+/* Slots must shrink in .tgroup flex — else the toolbar overlaps when narrow. The
+   model slot gives up its space first (its label ellipsizes); the agent slot never
+   shrinks, so "Ask" can't crush to "A.." next to a long pinned model name. */
+#agent-picker-slot { display: flex; flex: 0 0 auto; min-width: 0; }
+#model-picker-slot { display: flex; flex: 1 1 auto; min-width: 0; }
 .pill {
   display: inline-flex; align-items: center; gap: 4px;
   background: transparent; color: var(--vscode-foreground);
@@ -1254,7 +1302,7 @@ details[open].reasoning summary::before { content: '▾ '; }
   background: var(--vscode-button-background); color: var(--vscode-button-foreground);
   border-color: var(--vscode-button-background);
 }
-.toggle-pill.on svg { opacity: 1; }
+.toggle-pill.on svg { opacity: 1; fill: currentColor; }
 /* Compact square variant for icon-only toggle pills (auto-approve). */
 .icon-only-sm { padding: 4px; width: 26px; height: 26px; justify-content: center; border-radius: 8px; }
 /* Slightly tighter icon-btn used for the row of small toolbar glyphs (tips/selection/attach)
@@ -1301,7 +1349,10 @@ details[open].reasoning summary::before { content: '▾ '; }
    toolbar's left group (agent type / model) shrinks continuously via flex as the panel
    narrows; the pickers' own narrow-width clamps live in styles/components/composer.css. */
 @media (max-width: 300px) {
+  .composer { padding: 10px 8px; }
   .input-wrap { padding: 8px 8px 6px; }
+  /* ≤300px: action group wraps to a second row instead of overlapping the pickers. */
+  .toolbar { flex-wrap: wrap; row-gap: 4px; }
 }
 
 /* @ / / autocomplete popup */
@@ -1356,13 +1407,10 @@ button.compact-divider { background: none; font: inherit; color: inherit; displa
 .send-btn.stopping { background: var(--vscode-errorForeground, #c33); color: #fff; }
 .send-btn:disabled { opacity: .4; cursor: not-allowed; }
 .send-btn:disabled:hover { background: var(--vscode-button-background); filter: none; }
-/* The `submitted` state: sent, provider not streaming yet. */
-.send-spinner {
-  width: 12px; height: 12px; border-radius: 50%;
-  border: 2px solid color-mix(in srgb, var(--vscode-button-foreground) 35%, transparent);
-  border-top-color: var(--vscode-button-foreground);
-  animation: send-spin .7s linear infinite;
-}
+/* The `submitted` state: sent, provider not streaming yet — Lucide's
+   loader-circle glyph (ICON.loaderCircle), spun as a whole. */
+.send-spinner { display: inline-flex; animation: send-spin .8s linear infinite; }
+.send-spinner svg { display: block; }
 @keyframes send-spin { to { transform: rotate(360deg); } }
 button.primary { background: var(--vscode-button-background); color: var(--vscode-button-foreground); border: none; cursor: pointer; border-radius: 4px; padding: 4px 10px; }
 button.primary:hover { background: var(--vscode-button-hoverBackground); }
@@ -1866,6 +1914,7 @@ button.secondary { background: var(--vscode-button-secondaryBackground); color: 
 /* Chat layout */
 .chat-layout { display: flex; flex-direction: column; height: 100vh; overflow: hidden; position: relative; }
 
+
 /* History dropdown — drops from the very top of the webview, flush with VS Code title bar above it */
 .history-dropdown {
   position: absolute; left: 0; top: 0; z-index: 100;
@@ -2174,7 +2223,7 @@ button.secondary { background: var(--vscode-button-secondaryBackground); color: 
 .ctx-chip.warn .ctx-pct { color: var(--vscode-editorWarning-foreground, #c9930a); }
 
 /* Hints row: one quiet micro-line under the textarea, not a board of key caps. */
-.input-hints { display: flex; align-items: center; gap: 14px; padding: 0 6px; font-size: 10px; opacity: .5; }
+.input-hints { display: flex; align-items: center; flex-wrap: wrap; gap: 14px; padding: 0 6px; font-size: 10px; opacity: .5; }
 .input-hints .hint-key {
   font-family: inherit; font-weight: 600;
   background: transparent; border-radius: 0; padding: 0;
@@ -2218,7 +2267,7 @@ button.secondary { background: var(--vscode-button-secondaryBackground); color: 
 
 /* One consistent control height across the whole toolbar row. */
 .toolbar .pill { height: 24px; }
-.toolbar { gap: 5px; }
+.toolbar { gap: 8px; }
 .tgroup.right .icon-btn-sm,
 .toggle-pill.icon-only-sm { border-radius: 50%; }
 

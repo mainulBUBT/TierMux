@@ -36,6 +36,19 @@ export function createPopover(opts: PopoverOptions): PopoverHandle {
   const wrap = el('div', { class: 'tm-pop-wrap' }, trigger, content);
   let open = false;
 
+  // Cap height to the space above the anchor (popovers only open upward from the
+  // docked composer). Only shrinks below the CSS cap; clears on close.
+  function fitPopover(): void {
+    if (!open) return;
+    content.style.maxHeight = '';
+    const anchor = content.offsetParent as HTMLElement | null;
+    const anchorTop = anchor ? anchor.getBoundingClientRect().top : trigger.getBoundingClientRect().top;
+    const cssCap = parseFloat(getComputedStyle(content).maxHeight);
+    const spaceCap = Math.max(96, anchorTop - 16);
+    const cap = Number.isFinite(cssCap) ? Math.min(cssCap, spaceCap) : spaceCap;
+    content.style.maxHeight = `${Math.floor(cap)}px`;
+  }
+
   const handle: PopoverHandle = {
     el: wrap,
     open() {
@@ -45,11 +58,13 @@ export function createPopover(opts: PopoverOptions): PopoverHandle {
       content.classList.add('tm-open');
       trigger.setAttribute('aria-expanded', 'true');
       opts.onOpen?.();
+      requestAnimationFrame(fitPopover);
     },
     close() {
       if (!open) return;
       open = false;
       content.classList.remove('tm-open');
+      content.style.maxHeight = '';
       trigger.setAttribute('aria-expanded', 'false');
       opts.onClose?.();
     },
@@ -73,6 +88,7 @@ export function createPopover(opts: PopoverOptions): PopoverHandle {
   });
   // Popovers are transient — they never survive the view losing focus (e.g. tab switch).
   window.addEventListener('blur', () => handle.close());
+  window.addEventListener('resize', fitPopover);
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) handle.close();
   });

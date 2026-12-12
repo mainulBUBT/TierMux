@@ -12,6 +12,8 @@
 .tm-popover {
   position: absolute; bottom: calc(100% + 8px); left: 0; z-index: 50;
   display: none; flex-direction: column; min-width: 0;
+  /* Never wider than the viewport minus a gutter, whatever the fixed widths below say. */
+  max-width: calc(100vw - 24px);
   background: var(--tm-surface-dropdown);
   /* border-dropdown (not -soft): this is a floating overlay, not an inline divider — it
      needs to actually read as a distinct surface against whatever's behind it, the same
@@ -69,7 +71,13 @@
 }
 .tm-agent-trigger .tm-agent-trigger-icon { flex: 0 0 auto; display: inline-flex; }
 .tm-agent-trigger .tm-agent-trigger-chev { flex: 0 0 auto; display: inline-flex; opacity: 0.65; }
-.tm-agent-trigger .tm-agent-trigger-chev svg { width: 9px; height: 9px; }
+.tm-agent-trigger .tm-agent-trigger-chev svg { width: 11px; height: 11px; }
+/* Picker carets: point DOWN at rest and rotate 180° (up, toward the popover)
+   while open (aria-expanded, set by Popover.ts). */
+.tm-agent-trigger .tm-agent-trigger-chev svg,
+.tm-model-trigger .tm-model-trigger-chev svg { transition: transform .15s ease; }
+.tm-agent-trigger[aria-expanded="true"] .tm-agent-trigger-chev svg,
+.tm-model-trigger[aria-expanded="true"] .tm-model-trigger-chev svg { transform: rotate(180deg); }
 .tm-agent-trigger:focus-visible { outline: 1px solid var(--tm-border-focus); outline-offset: 1px; }
 .tm-agent-trigger:hover { background: var(--tm-hover-toolbar); border-color: var(--tm-border-hover); }
 .tm-agent-trigger.executing .tm-agent-label { color: var(--tm-fg-link); animation: state-pulse 1.2s ease-in-out infinite; }
@@ -78,7 +86,8 @@
 /* Mode signal lives in the label text; the trigger icon stays the standard
    foreground like every other toolbar icon (per-mode tints read as inconsistent). */
 
-.tm-agent-pop { width: 266px; }
+/* Upward-anchored: cap + scroll so short panels don't push it off-screen. */
+.tm-agent-pop { width: 266px; max-height: 52vh; overflow-y: auto; }
 .tm-agent-list { display: flex; flex-direction: column; gap: 1px; }
 .tm-agent-item {
   display: flex; align-items: flex-start; gap: var(--tm-gap-sm);
@@ -133,6 +142,8 @@
 .tm-model-trigger:hover { background: var(--tm-hover-toolbar); border-color: var(--tm-border-hover); }
 .tm-model-trigger:focus-visible { outline: 1px solid var(--tm-border-focus); outline-offset: 1px; }
 .tm-model-trigger .tm-model-trigger-icon { flex: 0 0 auto; display: inline-flex; opacity: 0.85; }
+.tm-model-trigger .tm-model-trigger-chev { flex: 0 0 auto; display: inline-flex; opacity: 0.65; }
+.tm-model-trigger .tm-model-trigger-chev svg { width: 11px; height: 11px; }
 .tm-model-trigger .tm-model-label {
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   flex: 0 1 auto; min-width: 0;
@@ -379,12 +390,22 @@
 
 /* ── Responsive — VS Code sidebars dock well under 400px. The agent/model triggers
    shrink by their labels; below 300px clamp them so the primary row (agent / model /
-   auto-approve / send) never wraps or clips. ── */
+   auto-approve / send) shrinks instead of clipping. ── */
+/* ≤480px: popovers stretch across the input card (:has un-anchors the wrapper to
+   .input-wrap) — trigger-anchored, the model popover overflowed the right edge. */
+@media (max-width: 480px) {
+  .tm-pop-wrap:has(> .tm-popover) { position: static; }
+  .tm-popover { left: 0; right: 0; width: auto; }
+  /* Narrow sidebar: the model label ellipsizes first (see #model-picker-slot). */
+  .tm-model-trigger { max-width: 112px; }
+}
 @media (max-width: 300px) {
   .tm-agent-trigger { max-width: 84px; padding: 0 7px 0 8px; }
   .tm-agent-trigger .tm-agent-label { max-width: 44px; }
-  .tm-model-trigger { max-width: 88px; }
-  .tm-model-trigger .tm-model-label { max-width: 56px; }
+  /* Model pill carries a caret now: wider cap, narrower label cap — the label
+     ellipsizes, icon + caret never squeeze (see also the ≤300px toolbar wrap). */
+  .tm-model-trigger { max-width: 104px; }
+  .tm-model-trigger .tm-model-label { max-width: 40px; }
 }
 
 

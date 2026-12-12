@@ -30,8 +30,9 @@ import { handleToolStatus } from './handlers/toolStatus';
   let viewedSessionId = null;
   /** True once assistantStart has fired for the current turn — see the 'busy' handler. */
   let streaming = false;
-  /** Waiting-for-the-provider spinner on the submit button (AI Elements' `submitted` state). */
-  const SEND_SPINNER = '<span class="send-spinner" aria-hidden="true"></span>';
+  /** Waiting-for-the-provider spinner on the submit button (AI Elements' `submitted` state):
+   *  Lucide LoaderCircle, spun by the .send-spinner rule in main.css. */
+  const SEND_SPINNER = `<span class="send-spinner" aria-hidden="true">${ICON.loaderCircle}</span>`;
   let sessionList = [];
   // Per-session render state. Each open session has its own pane and its own copy of these
   // maps; every inbound message repoints them at the target pane (activatePane) because every
@@ -79,6 +80,7 @@ import { handleToolStatus } from './handlers/toolStatus';
       <div class="new-models-bar hidden" id="plan-progress-bar"></div>
       <div class="changed-bar hidden" id="changed-bar"></div>
       <div class="input-wrap">
+        <div class="tasks-pop hidden" id="tasks-pop"></div>
         <div class="chips" id="chips"></div>
         <div id="ac-pop" class="ac-pop hidden"></div>
         <textarea id="input" placeholder="Ask anything about this workspace…" title="Enter to send · Shift+Enter for newline · @ for files · / for commands · /fix /tests /commit"></textarea>
@@ -93,8 +95,8 @@ import { handleToolStatus } from './handlers/toolStatus';
           <div class="tgroup right">
             <span id="ctx-chip" class="ctx-chip hidden" title="Context usage of the most recent request"></span>
             <button type="button" id="auto-btn" class="pill toggle-pill icon-only-sm" aria-pressed="false" aria-label="Auto-approve — run commands and apply edits without asking, for an uninterrupted flow. Dangerous commands (rm -rf, force push, sudo…) still ask. Off = review each step." data-tooltip="Auto-approve — run commands and edit files without asking first. Dangerous operations still confirm. Toggle on for an uninterrupted flow.">${ICON.zap}</button>
-            <button class="icon-btn icon-btn-sm" id="btn-announcements" aria-label="Tips &amp; announcements" data-tooltip="Tips &amp; announcements">${ICON.info}<span class="an-dot hidden" id="an-dot"></span></button>
-            <button class="send-btn" id="btn-send" title="Send (Enter)">${ICON.send}</button>
+            <button class="icon-btn icon-btn-sm hidden" id="btn-tasks" aria-label="Background tasks" data-tooltip="Background tasks — servers and watchers the agent started">${ICON.server}<span class="tasks-badge hidden" id="tasks-badge"></span></button>
+            <button class="send-btn" id="btn-send" title="Send (Enter)" aria-label="Send">${ICON.arrowUp}</button>
           </div>
         </div>
       </div>
@@ -122,7 +124,7 @@ import { handleToolStatus } from './handlers/toolStatus';
     thread.appendChild(el);
     // todoState/planState/busy live on the pane: the checklist bar above the composer is one
     // element for the viewed session, so a background session's todos must not overwrite it.
-    const p = { id, el, targets: new Map(), userTargets: new Map(), startTimes: new Map(), statusTimers: new Map(), currentTurn: null, todoState: null, planState: null, busy: false };
+    const p = { id, el, targets: new Map(), userTargets: new Map(), startTimes: new Map(), statusTimers: new Map(), currentTurn: null, todoState: null, planState: null, busy: false, bgTasks: [] };
     panes.set(id, p);
     return p;
   }
@@ -260,6 +262,15 @@ import { handleToolStatus } from './handlers/toolStatus';
     currentMode = m.value;
     agentPicker.setValue(m.value);
     input.placeholder = MODE_PLACEHOLDERS[currentMode as keyof typeof MODE_PLACEHOLDERS] || input.placeholder;
+    // Choosing Agent defaults reasoning to Medium (selected in the model picker's
+    // segmented control, and sent as reasoningEffort). updateReasoningAvailability
+    // syncs the control and still forces Off when a pinned model can't reason;
+    // loadComposer's per-session restore overwrites this right after its setMode
+    // call, so switching sessions keeps that session's own reasoning choice.
+    if (currentMode === 'agent') {
+      currentReasoning = 'medium';
+      updateReasoningAvailability();
+    }
   }
 
   // Visual-only "executing an approved plan" state on the agent pill — never touches
@@ -347,6 +358,7 @@ import { handleToolStatus } from './handlers/toolStatus';
   const BUILTIN_SLASH_COMMANDS = [
     { name: 'commit', detail: 'Generate a commit message from staged changes' },
     { name: 'grep', detail: 'Search file contents across the workspace' },
+    { name: 'tasks', detail: 'List background tasks; /tasks stop <id> or stop-all' },
   ];
   function getSlashCommands() {
     const dynamic = (state.skills && state.skills.length) ? state.skills : FALLBACK_SKILL_COMMANDS;
@@ -1076,7 +1088,7 @@ import { handleToolStatus } from './handlers/toolStatus';
     const chip = document.createElement('button');
     chip.type = 'button'; chip.className = 'served-chip';
     const glyph = document.createElement('span'); glyph.className = 'served-chip-icon';
-    glyph.innerHTML = pinned ? ICON.chip : ICON.sparkle;
+    glyph.innerHTML = pinned ? ICON.cpu : ICON.sparkle;
     chip.appendChild(glyph);
     const name = document.createElement('span'); name.className = 'served-chip-name'; name.textContent = primary;
     chip.appendChild(name);
@@ -1133,7 +1145,7 @@ import { handleToolStatus } from './handlers/toolStatus';
     return frag;
   }
 
-  function addUserBubble(text, requestId, ts, attachments) {
+  function addUserBubble(text, requestId, ts, attachments, steered) {
     clearEmpty();
     const el = document.createElement('div');
     el.className = 'msg user';
@@ -1179,6 +1191,15 @@ import { handleToolStatus } from './handlers/toolStatus';
     const meta = document.createElement('div'); meta.className = 'msg-meta';
     const time = document.createElement('span'); time.className = 'ts'; time.textContent = fmtTime(ts);
     meta.appendChild(time);
+    if (steered) {
+      // Mid-turn steer: the message joined the RUNNING turn's input at the next step boundary —
+      // the badge tells the user it was accepted (not queued behind the turn) and when the
+      // model will actually read it.
+      const st = document.createElement('span'); st.className = 'msg-steered';
+      st.textContent = 'steered · next step';
+      st.title = 'Sent while the agent was working — the model reads it at the next step, not instantly (a model call already in flight can\'t be changed)';
+      meta.appendChild(st);
+    }
     meta.appendChild(copyBtn(el));
     if (requestId) meta.appendChild(iconBtn(ICON.revert, 'Revert to here (restore workspace + chat to before this message)', () => send({ type: 'revertTo', requestId })));
     bubble.appendChild(body); bubble.appendChild(meta);
@@ -1412,7 +1433,7 @@ import { handleToolStatus } from './handlers/toolStatus';
     const flow = document.createElement('div'); flow.className = 'flow';
     const statusEl = document.createElement('div');
     statusEl.className = 'agent-status';
-    statusEl.innerHTML = `<span class="agent-dots"><span></span><span></span><span></span></span><span class="agent-label"></span><span class="agent-caret">▍</span><span class="agent-elapsed"></span>`;
+    statusEl.innerHTML = `<span class="agent-spin"></span><span class="agent-label"></span><span class="agent-elapsed"></span><span class="agent-tokens"></span><span class="agent-esc">esc to stop</span>`;
     // `bubble` stays AFTER the flow for interactive cards (approvals/plans/askUser) and the
     // non-streamed final answer — keeping those paths untouched.
     const bubble = document.createElement('div');
@@ -1471,21 +1492,15 @@ import { handleToolStatus } from './handlers/toolStatus';
     while (base === prev && guard++ < 8) base = THINKING_VERBS[Math.floor(Math.random() * THINKING_VERBS.length)];
     return base.charAt(0).toUpperCase() + base.slice(1) + '…';
   }
-  // Type a verb out one character at a time with a trailing cursor. Takes the Target object,
-  // not a requestId: a `targets.get()` lookup from a background pane's interval tick reads
-  // whichever session's map the module-level binding points at right then.
+  // Swap the thinking verb in with a short crossfade (Target object, not requestId — a
+  // background pane's tick must read its own session's map).
   function typeVerb(t, fullVerb) {
     if (!t || !t.statusLabel) return;
     if (t._typeTimer) { clearInterval(t._typeTimer); t._typeTimer = null; }
-    const speed = 45; // ms per character — brisk but legible
-    let i = 0;
-    const reveal = () => {
-      i++;
-      t.statusLabel.textContent = fullVerb.slice(0, i);
-      if (i >= fullVerb.length) { clearInterval(t._typeTimer); t._typeTimer = null; }
-    };
-    reveal(); // first char immediately so it never looks empty
-    t._typeTimer = setInterval(reveal, speed);
+    t.statusLabel.textContent = fullVerb;
+    t.statusLabel.animate(
+      [{ opacity: .25, transform: 'translateY(2px)' }, { opacity: 1, transform: 'translateY(0)' }],
+      { duration: 180, easing: 'ease-out' });
   }
   // Set the rolling status label. While a tool is running, only that tool's own updates
   // (opts.tool) or a terminal revert (opts.done) may change the label — stray reasoning
@@ -1501,7 +1516,7 @@ import { handleToolStatus } from './handlers/toolStatus';
       // A real label is being written — force the row visible again in case an earlier
       // planProposed/askUserPrompt card hid it via stopStatusTimer(id, true). Guarded on
       // `text != null` so this never unhides an empty row on an opts.done-only call.
-      if (t.statusEl) t.statusEl.classList.remove('hidden');
+      if (t.statusEl) { t.statusEl.classList.remove('hidden'); t.statusEl.classList.remove('hiding'); }
       if (IDLE_LABELS.has(text)) {
         // Engage the rolling verb ONCE: 'Responding…' arrives on every chunk, and re-picking a
         // verb per token would flicker the label instead of typing it out.
@@ -1551,8 +1566,11 @@ import { handleToolStatus } from './handlers/toolStatus';
     if (id) { clearInterval(id); statusTimers.delete(requestId); }
     const t = targets.get(requestId);
     if (t?._typeTimer) { clearInterval(t._typeTimer); t._typeTimer = null; }
-    if (hide) {
-      if (t && t.statusEl) t.statusEl.classList.add('hidden');
+    if (hide && t?.statusEl) {
+      // Fade out, then drop from layout — instant display:none read as a jump.
+      const el = t.statusEl;
+      el.classList.add('hiding');
+      setTimeout(() => { el.classList.add('hidden'); el.classList.remove('hiding'); }, 240);
     }
   }
   // Collapse a flow's tool cards and think-blocks behind "Worked for Ns" so the answer shows
@@ -1613,11 +1631,21 @@ import { handleToolStatus } from './handlers/toolStatus';
 
     // Preserve chronological order inside the timeline: tools and interim text stay interleaved
     // exactly as they streamed, so expanding the summary reads as a real step-by-step trace.
+    const prevH = flow.offsetHeight;
     flow.insertBefore(det, timelineNodes[0]);
     timelineNodes.forEach((n) => det.appendChild(n));
     // Re-anchor the final answer BELOW the collapsed timeline so it's always the visible, bottom
     // element — even if it originally streamed before the last tool/reasoning node.
     if (answerNode) flow.appendChild(answerNode);
+    // Animate the shrink instead of jumping to it.
+    if (flow.offsetHeight !== prevH) {
+      flow.style.height = prevH + 'px';
+      requestAnimationFrame(() => {
+        flow.style.transition = 'height .35s ease';
+        flow.style.height = flow.scrollHeight + 'px';
+        setTimeout(() => { flow.style.height = ''; flow.style.transition = ''; }, 380);
+      });
+    }
   }
 
   // Finalize a live turn's flow: collapse it (see collapseFlowTimeline) using the run's actual
@@ -1695,6 +1723,8 @@ import { handleToolStatus } from './handlers/toolStatus';
       if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); acceptAc(); return; }
       if (e.key === 'Escape') { e.preventDefault(); closeAc(); return; }
     }
+    // Esc stops the turn (status line hint says so) — autocomplete Escape above wins first.
+    if (e.key === 'Escape' && busy) { e.preventDefault(); send({ type: 'cancel', requestId: 'current', sessionId: viewedSessionId }); return; }
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); submitChat(); }
   });
   input.addEventListener('input', () => { autoGrow(); updateAutocomplete(); updateSendEnabled(); updateInputHints(); });
@@ -1755,6 +1785,19 @@ import { handleToolStatus } from './handlers/toolStatus';
   input.addEventListener('click', updateAutocomplete);
   input.addEventListener('blur', () => setTimeout(closeAc, 120));
   function autoGrow() { input.style.height = 'auto'; input.style.height = Math.min(input.scrollHeight, 220) + 'px'; }
+  // Re-fit height on width change: wrapping depends on width, so a stale height clips
+  // (narrower) or wastes space (wider). Width-only guard — autoGrow never changes width.
+  // 220px cap mirrors max-height in main.css.
+  const inputWrapEl = input.closest('.input-wrap') || composer;
+  let lastWrapW = inputWrapEl.clientWidth;
+  function regrowOnWidthChange() {
+    const w = inputWrapEl.clientWidth;
+    if (w === lastWrapW) return;
+    lastWrapW = w;
+    autoGrow();
+  }
+  if (typeof ResizeObserver === 'function') new ResizeObserver(regrowOnWidthChange).observe(inputWrapEl);
+  window.addEventListener('resize', regrowOnWidthChange);
   // Disable the send button when there's nothing to send (no text and no attachments).
   // While busy it becomes the Stop button, which must stay clickable.
   /** Send / spinner / stop — and, mid-turn with something typed, Send again (it queues). */
@@ -1763,14 +1806,20 @@ import { handleToolStatus } from './handlers/toolStatus';
     if (!sb) return;
     const hasDraft = input.value.trim().length > 0 || pendingAttachments.length > 0;
     if (busy && hasDraft) {
-      sb.innerHTML = ICON.send;
+      sb.innerHTML = ICON.arrowUp;
       sb.title = 'Queue — sends when the current turn finishes';
+      sb.setAttribute('aria-label', 'Queue message — sends when the current turn finishes');
       sb.classList.remove('stopping');
       return;
     }
-    sb.innerHTML = busy ? (streaming ? ICON.stop : SEND_SPINNER) : ICON.send;
+    // Idle = ArrowUp, submitted (busy, not yet streaming) = spinning LoaderCircle,
+    // streaming = filled Square (Stop). Only the Stop state takes the red
+    // `stopping` chrome — red while merely waiting also read as "press to stop",
+    // which the spinner state isn't (a cancel there races the provider anyway).
+    sb.innerHTML = busy ? (streaming ? ICON.stop : SEND_SPINNER) : ICON.arrowUp;
     sb.title = busy ? 'Stop' : 'Send (Enter)';
-    sb.classList.toggle('stopping', busy);
+    sb.setAttribute('aria-label', busy ? 'Stop' : 'Send');
+    sb.classList.toggle('stopping', busy && streaming);
   }
 
   /** Messages waiting behind the viewed session's running turn, shown above the composer. */
@@ -1784,15 +1833,112 @@ import { handleToolStatus } from './handlers/toolStatus';
       composer.parentElement.insertBefore(strip, composer);
     }
     strip.textContent = '';
-    for (const [, q] of queuedSends) {
+    for (const [requestId, q] of queuedSends) {
       if (q.sessionId !== viewedSessionId) continue;
       const row = document.createElement('div');
-      row.className = 'queued-item';
-      row.textContent = q.text;
-      row.title = 'Queued — runs when the current turn finishes';
+      row.className = 'queued-item' + (q.steering ? ' steering' : '');
+      row.textContent = q.steering ? `Steering… ${q.text}` : q.text;
+      row.title = (q.steering ? 'Steering into the running turn…' : 'Queued — runs when the current turn finishes') + ' Click to pull back into the composer.';
+      row.style.cursor = 'pointer';
+      // Pull-back (Claude Code queued-message retrieval): text returns here, host dequeues.
+      row.addEventListener('click', () => {
+        queuedSends.delete(requestId);
+        renderQueued();
+        if (!input.value.trim()) input.value = q.text;
+        else input.value = `${input.value} ${q.text}`;
+        syncComposer();
+        input.focus();
+        send({ type: 'dequeue', sessionId: q.sessionId ?? viewedSessionId, requestId });
+      });
       strip.appendChild(row);
     }
     strip.hidden = strip.childElementCount === 0;
+  }
+
+  // ---------- /tasks popover: the viewed session's background tasks, host-fed ----------
+  const tasksPop = $('#tasks-pop');
+  let tasksPopOpen = false;
+  let bgTasks = []; // last 'backgroundTasks' payload for the viewed session
+
+  function taskAge(t, now) {
+    const s = Math.max(0, Math.round((now - t.startedAt) / 1000));
+    if (s < 60) return `${s}s`;
+    if (s < 3600) return `${Math.floor(s / 60)}m`;
+    return `${Math.floor(s / 3600)}h`;
+  }
+
+  function renderTasksPop() {
+    if (!tasksPop) return;
+    tasksPop.innerHTML = '';
+    const head = document.createElement('div');
+    head.className = 'tasks-pop-head';
+    head.textContent = 'Background tasks';
+    tasksPop.appendChild(head);
+    if (!bgTasks.length) {
+      const empty = document.createElement('div');
+      empty.className = 'tasks-pop-empty';
+      empty.textContent = 'None yet — the agent starts them with runCommand {"background":true} (dev servers, watchers, long builds). `/tasks` lists them too.';
+      tasksPop.appendChild(empty);
+      return;
+    }
+    const now = Date.now();
+    for (const t of bgTasks) {
+      const row = document.createElement('div');
+      row.className = 'tasks-row';
+      const glyph = t.status === 'running' ? '●' : t.status === 'exited' ? '✓' : '✕';
+      const state = t.status === 'running'
+        ? `running ${taskAge(t, now)}`
+        : `${t.status}${t.note ? ` — ${t.note}` : ''}`;
+      const g = document.createElement('span');
+      g.className = `tasks-glyph tasks-${t.status}`;
+      g.textContent = glyph;
+      const cmd = document.createElement('span');
+      cmd.className = 'tasks-cmd';
+      cmd.textContent = t.command;
+      cmd.title = t.command;
+      const st = document.createElement('span');
+      st.className = 'tasks-state';
+      st.textContent = state;
+      row.append(g, cmd, st);
+      if (t.status === 'running') {
+        const stop = document.createElement('button');
+        stop.type = 'button';
+        stop.className = 'tasks-stop';
+        stop.textContent = 'Stop';
+        stop.title = `Kill ${t.id}`;
+        stop.addEventListener('click', (e) => { e.stopPropagation(); send({ type: 'stopBackgroundTask', taskId: t.id }); });
+        row.appendChild(stop);
+      }
+      tasksPop.appendChild(row);
+    }
+  }
+
+  function updateTasksBadge() {
+    const badge = $('#tasks-badge');
+    // The toolbar icon exists only while a background task is actually RUNNING — exited/killed
+    // rows stay in the registry (and /tasks) but aren't live work, so they don't hold the icon.
+    const btn = $('#btn-tasks');
+    const running = bgTasks.filter((t) => t.status === 'running').length;
+    const hasTasks = running > 0;
+    if (btn) {
+      btn.classList.toggle('hidden', !hasTasks);
+      if (!hasTasks && tasksPopOpen) setTasksPop(false);
+    }
+    if (!badge) return;
+    badge.textContent = running > 9 ? '9+' : String(running);
+    badge.classList.toggle('hidden', running === 0);
+  }
+
+  let tasksPopTimer = null; // re-renders ages ("running 3m") while the popover is open
+  function setTasksPop(open) {
+    tasksPopOpen = open;
+    if (tasksPopTimer) { clearInterval(tasksPopTimer); tasksPopTimer = null; }
+    if (tasksPop) tasksPop.classList.toggle('hidden', !open);
+    if (open) {
+      renderTasksPop();
+      tasksPopTimer = setInterval(renderTasksPop, 5000); // ages tick without a refetch
+      send({ type: 'listBackgroundTasks' }); // always fresh — tasks spawn/exit mid-turn
+    }
   }
 
   function updateSendEnabled() {
@@ -1827,7 +1973,9 @@ import { handleToolStatus } from './handlers/toolStatus';
     syncComposer();
     setMode(c ? c.mode : currentMode);
     currentModel = c ? c.model : 'auto';
-    currentReasoning = c ? c.reasoning : 'off';
+    // Fresh session (no saved composer): keep setMode's Agent→Medium default
+    // instead of resetting to Off; a saved session's own choice wins above.
+    currentReasoning = c ? c.reasoning : (currentMode === 'agent' ? 'medium' : 'off');
     rebuildModelPicker(); // syncs the model pill label + reasoning availability to currentModel
     pendingAttachments = c && c.attachments ? c.attachments.slice() : [];
     renderChips();
@@ -1839,7 +1987,10 @@ import { handleToolStatus } from './handlers/toolStatus';
   input.addEventListener('input', () => { saveComposer(viewedSessionId || PENDING_SESSION); });
 
   $('#btn-attach').addEventListener('click', () => send({ type: 'attachFromWorkspace' }));
-  $('#btn-announcements').addEventListener('click', () => toggleAnnouncements());
+  $('#btn-tasks').addEventListener('click', (e) => { e.stopPropagation(); setTasksPop(!tasksPopOpen); });
+  document.addEventListener('click', (e) => {
+    if (tasksPopOpen && !e.target.closest('#tasks-pop') && !e.target.closest('#btn-tasks')) setTasksPop(false);
+  });
   // The picker popovers close themselves (ui/primitives/Popover owns click-away, Escape,
   // window blur and tab-hide); only the @// autocomplete popup is closed by hand here.
   window.addEventListener('blur', () => { closeAc(); });
@@ -2482,6 +2633,37 @@ import { handleToolStatus } from './handlers/toolStatus';
     // `.tm-tool-group-target` branch above — so this can reset unconditionally.
     if (!existingEl) t.pendingReadGroup = null;
 
+    // Live command output: runCommand reports its rolling tail on 'running' updates. Update ONLY
+    // the output body — the header (title/hint/duration) was rendered by the first running event
+    // and re-deriving it from a mid-stream tail would flicker the hint every tick.
+    const liveOutput = msg.state === 'running' && typeof msg.detail === 'string' && msg.name === 'runCommand';
+    if (liveOutput) {
+      const liveCard = t.tools.querySelector(`[data-tc~="${msg.toolCallId}"]`);
+      if (liveCard && !liveCard.classList.contains('tm-tool-group-target')) {
+        let pre = liveCard.querySelector('.tm-tool-card-output');
+        if (!pre) {
+          const body = liveCard.querySelector('.tm-tool-card-body');
+          if (body) { body.innerHTML = '<pre class="tm-tool-card-output"></pre>'; pre = body.querySelector('.tm-tool-card-output'); }
+        }
+        if (pre) {
+          pre.textContent = msg.detail;
+          liveCard.classList.add('has-body');
+          const tgl = liveCard.querySelector('.tm-tool-card-toggle');
+          if (tgl) { tgl.disabled = false; tgl.setAttribute('aria-expanded', String(liveCard.classList.contains('open'))); }
+          // Auto-open while the command runs so the tail is actually visible — unless the user
+          // already touched the disclosure (dataset.userToggled survives across ticks).
+          if (!liveCard.dataset.userToggled) {
+            liveCard.classList.add('open');
+            liveCard.dataset.autoOpen = '1';
+            if (tgl) tgl.setAttribute('aria-expanded', 'true');
+          }
+        }
+        scrollDown();
+        return;
+      }
+      // No card yet (first tick beat the running event) — fall through to normal creation.
+    }
+
     const { title, hint } = toolLabel(msg.name, msg.args, msg.detail, msg.state);
     let card = t.tools.querySelector(`[data-tc~="${msg.toolCallId}"]`);
     if (!card) {
@@ -2560,10 +2742,14 @@ import { handleToolStatus } from './handlers/toolStatus';
     const toggle = card.querySelector<HTMLButtonElement>('.tm-tool-card-toggle');
     toggle.setAttribute('aria-controls', body.id);
     toggle.disabled = !hasBody;
+    // A card the live-output branch auto-opened collapses again on settle unless the user
+    // touched the disclosure themselves — live preview, tidy result.
+    const autoOpened = card.dataset.autoOpen === '1' && card.dataset.userToggled !== '1';
+    if (card.dataset.autoOpen) delete card.dataset.autoOpen;
     if (!hasBody) {
       card.classList.remove('open');
       toggle.setAttribute('aria-expanded', 'false');
-    } else if (wasOpen) {
+    } else if (wasOpen && !autoOpened) {
       card.classList.add('open');
     }
     
@@ -2599,6 +2785,7 @@ import { handleToolStatus } from './handlers/toolStatus';
     if (!toggle.hasAttribute('data-has-handler')) {
       toggle.setAttribute('data-has-handler', 'true');
       toggle.addEventListener('click', () => {
+        card.dataset.userToggled = '1';
         const open = card.classList.toggle('open');
         toggle.setAttribute('aria-expanded', String(open));
       });
@@ -4576,14 +4763,24 @@ import { handleToolStatus } from './handlers/toolStatus';
         if (settingsOpen) renderSettings();
         break;
       case 'userEcho':
-        addUserBubble(msg.text, msg.requestId);
+        addUserBubble(msg.text, msg.requestId, undefined, undefined, msg.steered);
         if (queuedSends.delete(msg.requestId)) renderQueued();
         break;
+      case 'turnTokens': {
+        const pane = msg.sessionId ? panes.get(msg.sessionId) : activePaneObj;
+        const tokEl = pane?.el?.querySelector('.agent-tokens');
+        if (tokEl) tokEl.textContent = msg.tokens > 0 ? `· ${fmtTokens(msg.tokens)} tok` : '';
+        break;
+      }
       case 'queuedMessage': {
-        // 'dropped' = Stop ended the turn the message was waiting on: hand its text back to the
-        // composer rather than losing it.
+        // 'steering' = host is delivering it into the running turn right now; the bubble lands
+        // via userEcho on confirmed delivery. 'dropped' = Stop ended the turn the message was
+        // waiting on: hand its text back to the composer rather than losing it.
         const q = queuedSends.get(msg.requestId);
-        if (msg.state === 'dropped' && q) {
+        if ((msg.state === 'steering' || msg.state === 'queued') && q) {
+          q.steering = msg.state === 'steering';
+          renderQueued();
+        } else if (msg.state === 'dropped' && q) {
           queuedSends.delete(msg.requestId);
           if (q.sessionId === viewedSessionId && !input.value.trim()) { input.value = q.text; syncComposer(); }
           renderQueued();
@@ -4634,7 +4831,24 @@ import { handleToolStatus } from './handlers/toolStatus';
           if (mm.role === 'assistant' && mm.workReport) { updateContextChip(mm.workReport); break; }
         }
         loadComposer(viewedSessionId); // restore the entering session's draft/settings
+        // Per-view chrome follows the pane just entered: tasks badge (cached rows) and a fresh fetch.
+        const entered = panes.get(viewedSessionId);
+        bgTasks = entered?.bgTasks ?? [];
+        updateTasksBadge();
+        send({ type: 'listBackgroundTasks' });
         scrollDown();
+        break;
+      }
+      case 'backgroundTasks': {
+        // Host-fed rows for one session's registry — store on the pane, render only when it's
+        // the viewed one (the request always targets current(), but a switch can interleave).
+        const tp = msg.sessionId ? panes.get(msg.sessionId) : null;
+        if (tp) tp.bgTasks = msg.tasks || [];
+        if (msg.sessionId === viewedSessionId || !msg.sessionId) {
+          bgTasks = msg.tasks || [];
+          renderTasksPop();
+          updateTasksBadge();
+        }
         break;
       }
       case 'sessionList': {
@@ -5283,6 +5497,7 @@ import { handleToolStatus } from './handlers/toolStatus';
         // The composer's Send/Stop button is singular (one composer for the viewed session)
         // — a background session's busy flip must not touch it.
         if (msg.sessionId) { const p = panes.get(msg.sessionId); if (p) p.busy = msg.busy; }
+        if (!msg.busy && (!msg.sessionId || msg.sessionId === viewedSessionId)) send({ type: 'listBackgroundTasks' }); // a turn may have spawned/killed tasks
         if (!msg.sessionId || msg.sessionId === viewedSessionId) {
           busy = msg.busy;
           // AI Elements' PromptInput submit cycles submitted → streaming → idle. `busy` alone
@@ -5638,15 +5853,6 @@ import { handleToolStatus } from './handlers/toolStatus';
 
   function updateAnnouncementsDot() {
     const n = announcementsUnseen;
-    // The whole "i" button in the prompt input takes the unseen accent colour, not just the
-    // 7px dot — a tinted icon is visible at a glance where a corner dot isn't.
-    const btn = $('#btn-announcements');
-    if (btn) {
-      btn.classList.toggle('has-unseen', n > 0);
-      btn.setAttribute('aria-label', n > 0
-        ? `Tips & announcements — ${n} unread`
-        : 'Tips & announcements');
-    }
     const dot = $('#an-dot');
     if (!dot) return;
     dot.classList.toggle('hidden', n <= 0);
@@ -5806,7 +6012,11 @@ import { handleToolStatus } from './handlers/toolStatus';
     const chevron = document.createElement('button'); chevron.className = 'cb-chevron';
     chevron.innerHTML = ICON.chevron; chevron.title = changedBarCollapsed ? 'Expand' : 'Collapse';
     const title = document.createElement('span'); title.className = 'cb-title';
-    title.textContent = `✎ ${files.length} edited`;
+    // Header total (Cursor-style): "✎ 4 edited · +37 −12" when stats are available.
+    const totAdd = files.reduce((n, f) => n + (f.added || 0), 0);
+    const totDel = files.reduce((n, f) => n + (f.removed || 0), 0);
+    const hasStats = files.some((f) => f.added != null || f.removed != null);
+    title.textContent = `✎ ${files.length} edited` + (hasStats ? ` · +${totAdd} −${totDel}` : '');
     title.title = 'Files TierMux edited this session — click one to open its diff';
     const toggle = () => {
       changedBarCollapsed = !changedBarCollapsed;
@@ -5835,6 +6045,12 @@ import { handleToolStatus } from './handlers/toolStatus';
       badge.textContent = CP_STATUS[f.status] || '?';
       const name = document.createElement('span'); name.className = 'cb-name';
       name.textContent = f.rel.split('/').pop();
+      if (f.added != null || f.removed != null) {
+        const stat = document.createElement('span'); stat.className = 'cb-stat';
+        stat.innerHTML = `<span class="cb-add">+${f.added || 0}</span><span class="cb-del">−${f.removed || 0}</span>`;
+        stat.title = `${f.added || 0} added, ${f.removed || 0} removed`;
+        chip.appendChild(stat);
+      }
       chip.title = `${f.rel} — open diff`;
       chip.appendChild(tile); chip.appendChild(badge); chip.appendChild(name);
       chip.addEventListener('click', () => send({ type: 'diffCheckpointFile', id: msg.id, uri: f.uri }));
@@ -5854,7 +6070,7 @@ import { handleToolStatus } from './handlers/toolStatus';
     const hasUsage = lt && (lt.totalTokens > 0 || lt.totalRequests > 0 || lt.estimatedSavingsUsd > 0);
     if (hasUsage) {
       chips.push({
-        icon: ICON.chip, label: 'tokens', value: fmtCompact(lt.totalTokens),
+        icon: ICON.cpu, label: 'tokens', value: fmtCompact(lt.totalTokens),
         title: `${fmtTokens(lt.totalTokens)} tokens used across all sessions, all time`,
       });
       chips.push({

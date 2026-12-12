@@ -456,6 +456,30 @@
           "default": true,
           "description": "Before an agent turn ends, check the workspace for evidence of every todo it marked complete, and hand back anything it cannot find. Runs only on turns that used the todo list, at most once, with a read-only sub-agent."
         },
+        "tiermux.agent.reviewGate": {
+          "type": "boolean",
+          "default": true,
+          "description": "After a turn changes two or more files and the mechanical gates pass, a read-only review sub-agent reads the diff for defects; findings trigger one fix pass. Independent review catches what a verify/lint exit code cannot — it proves the project still works, not that the change is right. Costs roughly one extra sub-agent call per multi-file turn."
+        },
+        "tiermux.agent.lintCommand": {
+          "scope": "machine",
+          "type": "string",
+          "default": "auto",
+          "description": "Command run automatically after a turn edits files, to lint just the files it touched (a non-zero exit triggers bounded fix-and-recheck rounds). 'auto' detects a per-file linter from the project (eslint/biome for JS/TS, pint for Laravel PHP, ruff for Python, rubocop for Ruby — check-only modes, never formatters); '{files}' marks where the changed-file list goes (appended when absent); any other value is used verbatim; 'off' disables."
+        },
+        "tiermux.agent.lintFixRounds": {
+          "type": "number",
+          "default": 1,
+          "minimum": 0,
+          "maximum": 5,
+          "description": "When the lint command fails after a turn edits files, the findings are fed back to the agent for up to this many fix-and-recheck rounds before the turn reports them. The agent owns the recheck — no manual re-run needed. 0 reports the findings without retrying (it does not disable the check; set tiermux.agent.lintCommand to 'off' for that)."
+        },
+        "tiermux.agent.hooks": {
+          "scope": "machine",
+          "type": "array",
+          "default": [],
+          "description": "User-level lifecycle hooks — shell commands run automatically on agent events, no model involved. Each entry: { \"event\": \"PreToolUse\" | \"PostToolUse\" | \"SessionStart\", \"command\": \"...\", \"matcher\"?: \"tool-name glob — TierMux tool names are camelCase (writeFile, editFile, readFile, runCommand, delegateTask…); matching is case-sensitive\", \"timeoutMs\"?: number }. The event payload arrives as JSON on stdin ({event, tool, input, sessionId, cwd}). PreToolUse exit code 2 blocks the tool call and its stderr becomes the error the model sees; other non-zero exits are warnings. PostToolUse is observe-only. Project hooks in .tiermux/hooks.json use the same shape but require one-time consent. Disabled entirely when tiermux.agent.commandApproval is 'never'."
+        },
         "tiermux.agent.verifyFixRounds": {
           "type": "number",
           "default": 1,
@@ -673,6 +697,8 @@
     "test:e2e:exit-plan-mode": "esbuild scripts/exitPlanMode.e2e.ts --bundle --platform=node --format=cjs --external:vscode --external:@vscode/ripgrep --outfile=dist/exitPlanMode.e2e.cjs && node -r ./scripts/vscodeMock.cjs dist/exitPlanMode.e2e.cjs",
     "test:e2e:think-split": "esbuild scripts/thinkSplit.e2e.ts --bundle --platform=node --format=cjs --external:vscode --outfile=dist/thinkSplit.e2e.cjs && node -r ./scripts/vscodeMock.cjs dist/thinkSplit.e2e.cjs",
     "test:e2e:verify-detect": "esbuild scripts/verifyDetect.e2e.ts --bundle --platform=node --format=cjs --external:vscode --outfile=dist/verifyDetect.e2e.cjs && node -r ./scripts/vscodeMock.cjs dist/verifyDetect.e2e.cjs",
+    "test:e2e:lint-detect": "esbuild scripts/lintDetect.e2e.ts --bundle --platform=node --format=cjs --external:vscode --outfile=dist/lintDetect.e2e.cjs && node -r ./scripts/vscodeMock.cjs dist/lintDetect.e2e.cjs",
+    "test:e2e:hooks": "esbuild scripts/hooks.e2e.ts --bundle --platform=node --format=cjs --external:vscode --outfile=dist/hooks.e2e.cjs && node -r ./scripts/vscodeMock.cjs dist/hooks.e2e.cjs",
     "test:e2e:checkpoint-persist": "esbuild scripts/checkpointPersist.e2e.ts --bundle --platform=node --format=cjs --external:vscode --external:@vscode/ripgrep --outfile=dist/checkpointPersist.e2e.cjs && node -r ./scripts/vscodeMock.cjs dist/checkpointPersist.e2e.cjs",
     "test:e2e:plan-structurer": "esbuild scripts/planStructurer.e2e.ts --bundle --platform=node --format=cjs --external:vscode --external:@vscode/ripgrep --outfile=dist/planStructurer.e2e.cjs && node -r ./scripts/vscodeMock.cjs dist/planStructurer.e2e.cjs",
     "test:e2e:command-classify": "esbuild scripts/commandClassify.e2e.ts --bundle --platform=node --format=cjs --external:vscode --outfile=dist/commandClassify.e2e.cjs && node dist/commandClassify.e2e.cjs",
@@ -747,6 +773,7 @@
     "test:e2e:memory-learned": "esbuild scripts/memoryLearned.e2e.ts --bundle --platform=node --format=cjs --external:vscode --outfile=dist/memoryLearned.e2e.cjs && node -r ./scripts/vscodeMock.cjs dist/memoryLearned.e2e.cjs",
     "test:e2e:router-sticky": "esbuild scripts/routerSticky.e2e.ts --bundle --platform=node --format=cjs --external:vscode --outfile=dist/routerSticky.e2e.cjs && node -r ./scripts/vscodeMock.cjs dist/routerSticky.e2e.cjs",
     "test:e2e:context-fit": "esbuild scripts/contextFit.e2e.ts --bundle --platform=node --format=cjs --external:vscode --external:@vscode/ripgrep --outfile=dist/contextFit.e2e.cjs && node -r ./scripts/vscodeMock.cjs dist/contextFit.e2e.cjs",
+    "test:e2e:latency-tiebreak": "esbuild scripts/latencyTiebreak.e2e.ts --bundle --platform=node --format=cjs --external:vscode --external:@vscode/ripgrep --outfile=dist/latencyTiebreak.e2e.cjs && node -r ./scripts/vscodeMock.cjs dist/latencyTiebreak.e2e.cjs",
     "test:e2e:rationale-served": "esbuild scripts/rationaleServed.e2e.ts --bundle --platform=node --format=cjs --external:vscode --outfile=dist/rationaleServed.e2e.cjs && node -r ./scripts/vscodeMock.cjs dist/rationaleServed.e2e.cjs",
     "test:e2e:rationale-wiring": "esbuild scripts/rationaleWiring.e2e.ts --bundle --platform=node --format=cjs --external:vscode --outfile=dist/rationaleWiring.e2e.cjs && node -r ./scripts/vscodeMock.cjs dist/rationaleWiring.e2e.cjs",
     "test:e2e:agent-settings-headless": "esbuild scripts/agentSettingsHeadless.e2e.ts --bundle --platform=node --format=cjs --external:vscode --outfile=dist/agentSettingsHeadless.e2e.cjs && node dist/agentSettingsHeadless.e2e.cjs",
@@ -784,6 +811,7 @@
     "@ai-sdk/provider-utils": "^5.0.83",
     "@vscode/ripgrep": "^1.18.0",
     "ai": "^7.0.181",
+    "diff": "^8.0.4",
     "diff2html": "^3.4.56",
     "jsdom": "^29.0.2",
     "mammoth": "^1.12.0",

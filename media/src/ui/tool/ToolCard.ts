@@ -100,7 +100,7 @@ function createToolBody(): { el: HTMLDivElement; pre: HTMLPreElement; } {
 export function buildReasoningBlock(text: string, tc?: string, isStreaming?: boolean, durationMs?: number): HTMLElement {
   const block = el('div', {
     class: `tm-reasoning ${isStreaming ? 'streaming open' : ''}`,
-    dataset: { live: isStreaming ? '1' : '0', streaming: isStreaming ? 'true' : 'false', ...(tc ? { tc } : {}) },
+    dataset: { live: isStreaming ? '1' : '0', streaming: isStreaming ? 'true' : 'false', ...(tc ? { tc } : {}), ...(isStreaming ? { startedAt: String(Date.now()) } : {}) },
   });
 
   // Vercel AI Elements "Reasoning" trigger: brain glyph + "Thinking…" while live,
@@ -170,9 +170,12 @@ export function settleReasoningBlock(block: HTMLElement, durationMs?: number): v
   block.dataset.streaming = 'false';
   block.querySelector<HTMLElement>('.tm-spin-glyph')?.classList.remove('live');
   const label = block.querySelector<HTMLElement>('.tm-reasoning-label');
+  // No explicit duration (busy-handler settle): fall back to the block's own start time.
+  const startedAt = Number(block.dataset.startedAt || 0);
+  const durMs = durationMs && durationMs > 0 ? durationMs : startedAt > 0 ? Date.now() - startedAt : 0;
   if (label) {
-    label.textContent = durationMs && durationMs > 0
-      ? `Thought for ${fmtDuration(Math.max(1, durationMs / 1000))}`
+    label.textContent = durMs > 0
+      ? `Thought for ${fmtDuration(Math.max(1, durMs / 1000))}`
       : 'Thought';
   }
   // Collapse a beat AFTER the stream ends, the way AI Elements' Reasoning does. Closing on

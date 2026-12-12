@@ -53,8 +53,17 @@ async function t4(): Promise<void> {
   ok('S4: timeout kills and names itself', /timed out after 300ms/.test(result.error ?? '') && Date.now() - start < 5000);
 }
 
+async function t5(): Promise<void> {
+  // onData — the live-output tap behind the streaming tool card. Chunks arrive while the
+  // command runs; the resolved result is unchanged.
+  const chunks: string[] = [];
+  const result = await runShell('printf "alpha\nbeta\n"', { cwd, timeoutMs: 10_000, onData: (d) => chunks.push(d) });
+  ok('S5: onData fired with the command output', chunks.join('').includes('alpha') && chunks.join('').includes('beta'));
+  ok('S5: result still carries the full stdout', result.stdout.includes('alpha') && result.stdout.includes('beta'));
+}
+
 (async () => {
-  await t1(); await t2(); await t3(); await t4();
+  await t1(); await t2(); await t3(); await t4(); await t5();
   console.log(failures ? `\n${failures} FAILURE(S)` : '\nALL PASS');
   process.exit(failures ? 1 : 0);
 })();

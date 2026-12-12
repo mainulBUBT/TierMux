@@ -86,6 +86,9 @@ async function main(): Promise<void> {
     check('stop kills and confirms', isStr(stopped) && stopped.includes('Stopped bg1'), String(stopped));
     const dead = await waitFor('kill lands', () => registry.get('bg1')?.status === 'killed');
     check('status is killed, not exited', dead && registry.get('bg1')?.status === 'killed');
+    check('note names the model-side stopper', registry.get('bg1')?.note === 'Stopped by taskOutput.');
+    const manual = registry.stop('bg2', 'the /tasks popover');
+    check('user-side stop names its source', manual?.note === 'Stopped by the /tasks popover.');
   });
   killSessionTasks(SESSION);
 

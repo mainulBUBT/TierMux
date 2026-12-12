@@ -52,6 +52,14 @@ export interface AgentResult {
    *  rounds); 'failed' — non-zero even after `agent.verifyFixRounds`; 'unverified' — files were
    *  mutated but no verify command produced a signal. Undefined — no mutation. */
   verifyOutcome?: 'passed' | 'failed' | 'unverified';
+  /** End-of-turn lint gate: 'passed' — the detected linter exited 0 on the files this turn
+   *  touched (possibly after fix rounds); 'failed' — non-zero even after `agent.lintFixRounds`.
+   *  Undefined — no linter detected, no lintable files changed, or no signal. */
+  lintOutcome?: 'passed' | 'failed';
+  /** End-of-turn review gate: 'clean' — an independent read-only critic found no defects in
+   *  the diff; 'findings' — it did and one fix pass ran. Undefined — gate off, too few files
+   *  changed, or no verdict. */
+  reviewOutcome?: 'clean' | 'findings';
   /** Structured end-of-turn report, emitted for turns that changed files; the host persists it
    *  and the webview renders the ResultCard from it. */
   workReport?: import('../shared/workReport').WorkReportData;
@@ -87,6 +95,17 @@ export interface AgentOpts {
   /** Check declared-complete todos against the workspace before the turn ends — mirrors
    *  `tiermux.agent.auditTodos`. */
   auditTodos?: boolean;
+  /** Fix-and-recheck rounds after the end-of-turn lint command fails — mirrors
+   *  `tiermux.agent.lintFixRounds`, threaded from host settings. 0 reports the findings
+   *  without retrying; it never disables the gate itself (that is `lintCommand: 'off'`). */
+  lintFixRounds?: number;
+  /** The host's consent verdict for THIS workspace's `.tiermux/hooks.json` hash — project
+   *  hooks fire only when true; user hooks (`tiermux.agent.hooks`) always may. Undefined is
+   *  treated as not-approved: hooks are opt-in, never default-on for a cloned repo. */
+  hooksApproved?: boolean;
+  /** End-of-turn independent review of the diff — mirrors `tiermux.agent.reviewGate`.
+   *  Undefined defaults to on. */
+  reviewGate?: boolean;
   /** The task list this turn inherits (a Continue after a step-cap pause). Injected into the
    *  system prompt when anything is unfinished; the engine keeps it current from todoWrite. */
   todos?: TodoItem[];
@@ -114,6 +133,10 @@ export interface AgentOpts {
    *  re-routed to the Chain-of-Thought block via `onReasoning`. */
   onRetractDraft?: () => void;
   onTool: (e: ToolEvent) => void;
+  /** Live runCommand output while the command runs — `detail` is the accumulated tail (both
+   *  streams, ~8KB cap), posted throttled by the tool. The host renders it on the tool card;
+   *  the settled 'done' ToolEvent still carries the full capped result. */
+  onToolOutput?: (toolCallId: string, detail: string) => void;
   onReasoning: (text: string) => void;
   onModel: (platform: string, model: string, runtimeName?: string) => void;
   onFailover: (from: string, reason: string) => void;
@@ -123,8 +146,11 @@ export interface AgentOpts {
   /** Called once the turn's model loop is running, with a way to inject a message MID-turn:
    *  `steer(text)` adds it to the model's input at the NEXT step boundary (ai v7 steering) and
    *  resolves true once accepted. False when no loop is there to take it (the turn ended, or it
-   *  is between passes) — the host then queues the message exactly as before. */
-  onSteerReady?: (steer: (text: string) => Promise<boolean>) => void;
+   *  is between passes) — the host then queues the message exactly as before.
+   *  `cancelSteer(text)` withdraws a still-pending steer (dropped at the next prepareStep). */
+  onSteerReady?: (steer: (text: string) => Promise<boolean>, cancelSteer?: (text: string) => void) => void;
+  /** Live cumulative output tokens for the status line. */
+  onTokens?: (outputTokens: number) => void;
   onTodos: (todos: TodoItem[]) => void;
   /** Checkpoint baseline — fired by the v3 write tools AFTER reading a file's pre-write
    *  content but BEFORE mutating it (null = about to be created). The host wires this to

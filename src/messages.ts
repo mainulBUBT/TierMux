@@ -115,6 +115,10 @@ export interface CheckpointFile {
   uri: string;
   rel: string;
   status: 'created' | 'modified' | 'deleted';
+  /** Diff line counts — present only on the pinned changed-files bar's payload
+   *  (changedFilesWithStats); per-turn checkpoint markers and older payloads omit them. */
+  added?: number;
+  removed?: number;
 }
 
 /** Describes one row in the "Others" settings tab. The array itself lives in
@@ -195,6 +199,8 @@ export interface MentionItem {
 export type InMessage =
   | { type: 'ready' }
   | { type: 'sendMessage'; requestId: string; text: string; mode: Mode; model: string; reasoningEffort: ReasoningEffort; attachments?: Attachment[]; attachmentKinds?: Array<'file' | 'image' | 'pdf' | 'doc'>; /** Sent mid-turn: the webview holds its bubble until the host echoes it as it runs. */ queued?: boolean }
+  /** Pull a queued/steering send back into the composer (queue chip click). */
+  | { type: 'dequeue'; sessionId?: string; requestId: string }
   | { type: 'approvePlan'; requestId: string; approved: boolean; steps: string }
   | { type: 'executePlan'; requestId: string; steps: string }
   | { type: 'deferPlan'; requestId: string; steps: string }
@@ -267,6 +273,10 @@ export type InMessage =
   | { type: 'fetchCustomEndpointModels'; id: string }
   /** Webview asks the host to (re)fetch tips/announcements from the worker and push them back. */
   | { type: 'getAnnouncements' }
+  /** The /tasks popover asks for the viewed session's background-task list (taskRegistry). */
+  | { type: 'listBackgroundTasks' }
+  /** The /tasks popover kills one task; the host re-posts the refreshed list. */
+  | { type: 'stopBackgroundTask'; taskId: string }
   /** Mark announcements seen (clears the unseen dot). `ids` marks just those items — sent
    *  when a tip card is actually expanded, so the dot survives merely opening the page.
    *  Omitting `ids` marks everything ("Mark all read"). */
@@ -366,7 +376,7 @@ export type OutMessage =
   | { type: 'config'; config: ConfigPayload; usageTotals: UsageTotals }
   | { type: 'sessionList'; sessions: Array<{ id: string; title: string; status: SessionStatus; activity?: string; createdAt?: number; updatedAt?: number }> }
   | { type: 'switchSession'; sessionId: string; messages: TranscriptMessage[] }
-  | { type: 'userEcho'; sessionId: string; requestId: string; text: string }
+  | { type: 'userEcho'; sessionId: string; requestId: string; text: string; steered?: boolean }
   | { type: 'assistantStart'; sessionId: string; requestId: string; platform: string; model: string }
   | { type: 'planProposed'; sessionId: string; requestId: string; steps: string; decisions?: PlanDecision[]; discarded?: boolean; deferred?: boolean }
   | { type: 'planDiscarded'; sessionId: string; requestId: string }
@@ -431,7 +441,8 @@ export type OutMessage =
   | { type: 'error'; sessionId?: string; requestId?: string; message: string }
   | { type: 'busy'; sessionId: string; busy: boolean }
   /** A message sent mid-turn waits for the turn ('queued'), or Stop dropped it unsent ('dropped'). */
-  | { type: 'queuedMessage'; sessionId: string; requestId: string; state: 'queued' | 'dropped' }
+  | { type: 'queuedMessage'; sessionId: string; requestId: string; state: 'queued' | 'steering' | 'dropped' }
+  | { type: 'turnTokens'; sessionId: string; tokens: number }
   | { type: 'newModelsAvailable'; message: string }
   /** Dismissible "new providers available" banner above the composer — mirrors the
    *  models banner but fires when a brand-new provider is merged in from the remote catalog. */
@@ -443,6 +454,9 @@ export type OutMessage =
   | { type: 'announcements'; items: AnnouncementItem[]; lastUpdated?: string; unseen: number; unseenIds: number[] }
   /** Open the Tips page (from the "new announcement" toast's View button). */
   | { type: 'openAnnouncements' }
+  /** Answer to listBackgroundTasks/stopBackgroundTask — the viewed session's registry rows.
+   *  `line` is the same one-line format /tasks prints; `status` drives the row's glyph. */
+  | { type: 'backgroundTasks'; sessionId: string; tasks: Array<{ id: string; command: string; status: 'running' | 'exited' | 'killed' | 'idle-timeout'; startedAt: number; note?: string }> }
   /** Live state of a first-class plan execution (see core/planRunner.ts). Posted after every
    *  step transition; `status: 'paused'` renders the Resume button in the webview. */
   | { type: 'planProgress'; sessionId: string; requestId: string; state: PlanRunState };

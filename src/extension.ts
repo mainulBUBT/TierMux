@@ -8,8 +8,9 @@ import { UsageTracker } from './config/usage';
 import { UsageStore } from './config/usageStore';
 import { ModelStatsStore } from './config/modelStats';
 import { QuotaStore } from './config/quotaStore';
+import { LatencyStore } from './config/latencyStore';
 import { TaskRoundStore } from './config/taskRoundStore';
-import { setModelSources, setQuotaStore, setTaskRoundStore } from './router/picker';
+import { setModelSources, setQuotaStore, setTaskRoundStore, setLatencyStore } from './router/picker';
 import { verifyGrounding, renderVerifyReport } from './backend/groundingVerify';
 import { EditGate } from './edits/applyEdit';
 import { registerCheckpointContentProvider } from './edits/checkpoints';
@@ -130,6 +131,9 @@ export function activate(context: vscode.ExtensionContext): void {
     setModelSources({ catalog, settings, secrets, stats: modelStats });
     // Declared rpm/rpd windows survive a reload (see picker.setQuotaStore).
     setQuotaStore(new QuotaStore(context.globalState));
+    // Measured TTFT aggregates survive a reload too (see picker.setLatencyStore) — in-memory
+    // only, the ≥3-sample threshold rarely crossed before the next reload zeroed it.
+    setLatencyStore(new LatencyStore(context.globalState));
     // Equal-rank rotation survives a reload too (see picker.setTaskRoundStore) — otherwise a
     // rarely-exercised task kind (vision) never got far enough into its own round counter
     // before the next reload zeroed it, so its table head never rotated off index 0.

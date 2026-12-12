@@ -1,5 +1,6 @@
 import * as vscode from 'vscode';
 import * as fs from 'fs';
+import { AsyncLocalStorage } from 'async_hooks';
 import type { AskQuestion, AskResult, PlanDecision, ChatContent, ChatContentBlock, ChatMessage, Platform, TodoItem, CustomEndpoint, ReasoningEffort, PlanRunState } from './shared/types';
 import type { SecretStore } from './config/secrets';
 import type { SettingsStore } from './config/settingsStore';
@@ -15,7 +16,7 @@ import { PRODUCT_NAME } from './shared/branding';
 import { SETTINGS_META, defaultForSetting } from './settingsMeta';
 import { AllModelsFailedError } from './router/errors';
 import { routeOnceOrUndefined, utilityModelPreference } from './agent/core/routeOnce';
-import { killSessionTasks } from './agent/core/tools/taskRegistry';
+import { killSessionTasks, taskRegistryFor, formatTaskLine } from './agent/core/tools/taskRegistry';
 import { peekTopModel, rationaleForServed, type SelectionRationale as PickerRationale } from './router/picker';
 import type { McpManager } from './mcp/mcpManager';
 import { CheckpointManager, type SerializedCheckpoint } from './edits/checkpoints';
@@ -43,6 +44,7 @@ import { TITLE_SYSTEM } from './agent/prompts';
 import { addDecisions, formatDecisionsForPrompt } from './agent/planDecisions';
 import { exploreQuestions, runExploreBatch, EXPLORE_PARALLEL } from './agent/exploreBatch';
 import { runSubagent } from './agent/core/subagent';
+import { loadProjectHooks, loadApprovedHooks, createHookRunner } from './hooks/hooks';
 import { formatSessionFiles, readSessionFileStates } from './context/sessionFiles';
 import { condenseHistory, shouldCondense, generateHandoff, capForHistory, condensableTokens } from './agent/condense';
 import { appendLearned } from './context/userMemory';
@@ -83,6 +85,9 @@ function tokenToAbortSignal(token: import('vscode').CancellationToken): AbortSig
 
 const CURRENT_KEY = 'tiermux.currentSession';
 const AUTO_APPROVE_KEY = 'tiermux.autoApprove';
+/** workspaceState key for the .tiermux/hooks.json consent record { hash, decision } —
+ *  per-workspace memento, so consent never leaks across folders. */
+const HOOKS_CONSENT_KEY = 'tiermux.hooksConsent';
 const MAX_SESSIONS = 50;
 /** Tool calls that count as "Modifications" for a session's tab activity badge (see `Session.liveActivity`). */
 const WRITE_TOOL_NAMES = new Set(['writeFile', 'createFile' /* legacy names */, 'editFile', 'deleteFile', 'runCommand']);
@@ -268,6 +273,9 @@ interface Session {
   /** The running turn's steering handle (AgentOpts.onSteerReady). Resolves false once no model loop
    *  is there to take a message, so a stale handle is harmless. See the sendMessage handler. */
   steer?: (text: string) => Promise<boolean>;
+  steerCancel?: (text: string) => void;
+  /** RequestIds whose steer is in flight — dequeue withdraws only those. */
+  pendingSteer?: Set<string>;
   /** Failed title picks so far this run — see titleDecision. */
   titleAttempts?: number;
   /** Set when the user manually renamed this session — suppresses auto-title overrides
@@ -516,6 +524,13 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   private statusOf = new Map<string, SessionStatus>();
   private ready = false;
   private outQueue: OutMessage[] = [];
+  /** Per-dispatch view context: which session the SENDING webview is looking at. Every
+   *  `current()`/`viewedSessionId` read inside a message handler resolves through this.
+   *  Outside dispatch (run callbacks, toasts) the store is empty and reads fall back to
+   *  the sidebar's viewedSessionId. */
+  private viewAls = new AsyncLocalStorage<{ sessionId: string }>();
+  /** Sessions whose task registry already has a UI push subscription (realtime badge). */
+  private taskWatch = new Set<string>();
   private mcpRegistry?: McpRegistryItem[];
   private mcpStartRequested = false;
   /** Concurrency cap state: sessions with a live agent run + the FIFO of waiting starts. */
@@ -636,9 +651,21 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     };
   }
 
+  /** The session the CURRENT message sender is viewing — the ALS store inside a dispatch,
+   *  the sidebar's viewedSessionId everywhere else (run callbacks, toasts, timers). */
+  private viewedId(): string {
+    return this.viewAls.getStore()?.sessionId ?? this.viewedSessionId;
+  }
+
+  /** True when the sidebar is looking at this session — the gate for "don't toast me
+   *  about a session I'm watching". */
+  private viewedAnywhere(sessionId: string): boolean {
+    return sessionId === this.viewedSessionId;
+  }
+
   /** The session currently displayed in the webview. User-action entry points operate on it. */
   private current(): Session {
-    const s = this.sessions.get(this.viewedSessionId);
+    const s = this.sessions.get(this.viewedId());
     if (s) return s;
 
     return this.createSession();
@@ -656,7 +683,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   private updateViewTitle(): void {
     if (this.view) this.view.title = PRODUCT_NAME;
 
-    const s = this.sessions.get(this.viewedSessionId);
+    const s = this.sessions.get(this.viewedId());
     if (s) this.post({ type: 'sessionTitle', sessionId: s.id, title: s.title?.trim() || ChatViewProvider.UNTITLED_SESSION });
   }
 
@@ -674,7 +701,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         planRun: s.planRun,
       });
     }
-    if (sessionId === this.viewedSessionId) void this.deps.workspaceState.update(CURRENT_KEY, sessionId);
+    if (sessionId === this.viewedId()) void this.deps.workspaceState.update(CURRENT_KEY, sessionId);
     this.updateViewTitle();
     this.postSessionList();
   }
@@ -775,15 +802,17 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   }
 
   private post(msg: OutMessage): void {
-    if (!this.view || !this.ready) { this.outQueue.push(msg); return; }
-    void this.view.webview.postMessage(msg);
+    if (!this.view || !this.ready) this.outQueue.push(msg);
+    else void this.view.webview.postMessage(msg);
   }
 
   /** Post an ephemeral interactive card (approval/plan/askUser) AND cache it on the session,
    *  so it re-renders if the user switches away and back while it's still pending. */
   private postCard(s: Session, msg: OutMessage): void {
     s.cards.push(msg);
-    if (this.viewedSessionId === s.id) this.post(msg);
+    // Broadcast, not viewed-gated: every view keeps per-session pane state, so whichever
+    // window is watching this session renders the card live; the rest cache it for switch.
+    this.post(msg);
   }
 
   /** Drop cached cards matching a predicate (e.g. once an approval is resolved). */
@@ -846,7 +875,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 
   /** One background-approval notification per run, plus flipping the tab to "needs approval". */
   private maybeNotifyApproval(sessionId: string, requestId: string, s: Session): void {
-    if (sessionId === this.viewedSessionId) return;
+    if (this.viewedAnywhere(sessionId)) return;
     const key = `${sessionId}:${requestId}`;
     if (this.approvalNotified.has(key)) return;
     this.approvalNotified.add(key);
@@ -859,7 +888,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   /** A session the user is not looking at finished its run — say so once, like the approval
    *  notice. Not while queued messages remain: the session is about to run again. */
   private notifyFinishedInBackground(s: Session): void {
-    if (s.id === this.viewedSessionId || s.queuedSends?.length) return;
+    if (this.viewedAnywhere(s.id) || s.queuedSends?.length) return;
     const name = s.title?.trim() || 'A session';
     void vscode.window.showInformationMessage(`${name} finished.`, 'Switch to it')
       .then((choice) => { if (choice === 'Switch to it') this.openSession(s.id); });
@@ -974,7 +1003,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     // stops the + / New chat path from stacking an empty session per click.
     const cur = this.current();
     if (ChatViewProvider.isEmptySession(cur)) {
-      this.post({ type: 'switchSession', sessionId: cur.id, messages: [] });
+      this.postToView({ type: 'switchSession', sessionId: cur.id, messages: [] });
       this.post({ type: 'busy', sessionId: cur.id, busy: false });
       void this.sendConfig();
       return;
@@ -993,10 +1022,16 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       }
     }
     this.postSessionList();
-    this.post({ type: 'switchSession', sessionId: s.id, messages: [] });
+    this.postToView({ type: 'switchSession', sessionId: s.id, messages: [] });
     this.post({ type: 'busy', sessionId: s.id, busy: false }); // reset the composer if a run was in flight
     void this.sendConfig();
     this.updateViewTitle();
+  }
+
+  /** Post switchSession/newChat replies to the sidebar webview only (never queued behind
+   *  `ready` — the transcript must land even if config is still coming). */
+  private postToView(msg: OutMessage): void {
+    if (this.view) void this.view.webview.postMessage(msg);
   }
 
   /** Re-push config to the webview (e.g. after an external settings change). */
@@ -1032,7 +1067,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   /** Browse past chats and reopen one (native QuickPick). */
   async showHistory(): Promise<void> {
     await vscode.commands.executeCommand('tiermux.chat.focus');
-    this.persist(this.viewedSessionId);
+    this.persist(this.viewedId());
     this.postSessionList();
     this.post({ type: 'toggleHistory' });
   }
@@ -1060,15 +1095,15 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     this.persist(s.id); // saves + pushes the new title to chrome and webview header
   }
 
-  /** Switch the viewed session. Does NOT cancel the session we're leaving — its run keeps going. */
+  /** Switch the viewed session. Does NOT cancel the session we're leaving — its run
+   *  keeps going in the background. */
   openSession(id: string): void {
-    if (id === this.viewedSessionId) return;
     const s = this.sessions.get(id);
-    if (!s) return;
+    if (!s || id === this.viewedSessionId) return;
     this.viewedSessionId = id;
     void this.deps.workspaceState.update(CURRENT_KEY, id);
     this.postSessionList();
-    this.post({ type: 'switchSession', sessionId: id, messages: s.transcript });
+    this.postToView({ type: 'switchSession', sessionId: id, messages: s.transcript });
     this.post({ type: 'busy', sessionId: id, busy: !!s.activeRequestId });
 
     this.postLiveRunState(s);
@@ -1093,7 +1128,6 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
    *  clears every session's checkpoints, so this is a no-op then). Confirms first; a decline
    *  re-posts the session list because the webview already removed the row. */
   private async deleteSession(id: string): Promise<void> {
-    const wasViewed = id === this.viewedSessionId;
     const s = this.sessions.get(id);
     if (s) {
       const cps = s.checkpoints.list();
@@ -1116,15 +1150,33 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     this.sessions.delete(id);
     this.statusOf.delete(id);
     this.store.remove(id);
-    if (wasViewed) {
-      const next = this.store.ids()[0];
-      if (next && this.sessions.has(next)) this.openSession(next);
-      else this.newChat();
+    this.taskWatch.delete(id); // its registry died with killSessionTasks above
+    // The sidebar must move off the deleted session.
+    if (this.viewedSessionId === id) {
+      const nextId = this.store.ids().find((x) => this.sessions.has(x));
+      if (nextId) this.openSession(nextId);
+      else {
+        const s = this.createSession();
+        this.viewedSessionId = s.id;
+        void this.deps.workspaceState.update(CURRENT_KEY, s.id);
+        this.postToView({ type: 'switchSession', sessionId: s.id, messages: [] });
+        this.post({ type: 'busy', sessionId: s.id, busy: false });
+        this.postSessionList();
+        void this.sendConfig();
+        this.updateViewTitle();
+      }
     }
     this.postSessionList();
   }
 
+
   private async onMessage(m: InMessage): Promise<void> {
+    // Snapshot the viewed session for this whole dispatch: every current()/viewedId()
+    // read below resolves to it, so interleaved dispatches each keep their snapshot.
+    return this.viewAls.run({ sessionId: this.viewedSessionId }, () => this.dispatch(m));
+  }
+
+  private async dispatch(m: InMessage): Promise<void> {
     switch (m.type) {
       case 'ready': {
         this.ready = true;
@@ -1148,6 +1200,13 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         break;
       case 'requestConfig':
         await this.sendConfig();
+        break;
+      case 'listBackgroundTasks':
+        this.postBackgroundTasks(this.current().id);
+        break;
+      case 'stopBackgroundTask':
+        taskRegistryFor(this.current().id).stop(m.taskId, 'the /tasks popover');
+        this.postBackgroundTasks(this.current().id);
         break;
       case 'getAnnouncements':
         void this.fetchAnnouncements();
@@ -1177,20 +1236,43 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         const target = this.current();
         // Steering (2026-11-24): a plain message that arrives while the turn is still running joins
         // the model's input at its NEXT step boundary, instead of waiting for the whole turn (an
-        // agent turn can run for minutes). A slash command, an attachment or a mode change is a
-        // new request and queues as before (session/steer.ts decides). So does anything the loop
-        // cannot take — the handle resolves false once no model loop is running.
+        // agent turn can run for minutes). A slash command, an attachment or a mode change is a new
+        // request and queues as before (session/steer.ts decides). So does anything the loop cannot
+        // take — the handle resolves false once no model loop is running.
+        // Never awaited: the steer promise resolves only at delivery (next step boundary, minutes
+        // during a tool run), which left the bubble stuck "queued" (live repro 2026-12-12). Park it
+        // in queuedSends at once (cancel/drain already handle those); the steered echo lands only on
+        // confirmed delivery — agent verifiably received it — and not-delivered just stays queued.
         if (target.activeRequestId && shouldSteer({
           canSteer: !!target.steer, text: m.text, attachments: m.attachments?.length ?? 0,
           runningMode: target.lastMode, sentMode: m.mode,
-        }) && await target.steer!(m.text)) {
-          this.post({ type: 'userEcho', sessionId: target.id, requestId: m.requestId, text: m.text });
-          // Keep it in the visible transcript too (review 2026-11-25, finding 2): userEcho alone
-          // loses the bubble on a session switch or reload while the reply that references it
-          // stays. historyLen is left unset on purpose — the message lands in s.history via
-          // workMessages at turn end, and reverting to this entry rebuilds history honestly.
-          target.transcript.push({ role: 'user', text: m.text, requestId: m.requestId, ts: Date.now() });
-          this.persist(target.id);
+        })) {
+          (target.queuedSends ??= []).push(m);
+          (target.pendingSteer ??= new Set()).add(m.requestId);
+          this.post({ type: 'queuedMessage', sessionId: target.id, requestId: m.requestId, state: 'steering' });
+          void target.steer!(m.text).then((delivered) => {
+            target.pendingSteer?.delete(m.requestId);
+            if (!this.sessions.has(target.id)) return;
+            const i = (target.queuedSends ?? []).findIndex((q) => q.requestId === m.requestId);
+            if (!delivered) {
+              if (i >= 0) this.post({ type: 'queuedMessage', sessionId: target.id, requestId: m.requestId, state: 'queued' });
+              return;
+            }
+            if (i < 0) return; // already drained as its own turn; handleSend echoed it
+            target.queuedSends!.splice(i, 1);
+            this.post({ type: 'userEcho', sessionId: target.id, requestId: m.requestId, text: m.text, steered: true });
+            // Keep it in the visible transcript too (review 2026-11-25, finding 2): userEcho alone
+            // loses the bubble on a session switch or reload while the reply that references it
+            // stays. historyLen is left unset on purpose — the message lands in s.history via
+            // workMessages at turn end, and reverting to this entry rebuilds history honestly.
+            target.transcript.push({ role: 'user', text: m.text, requestId: m.requestId, ts: Date.now() });
+            this.persist(target.id);
+          }).catch(() => {
+            target.pendingSteer?.delete(m.requestId);
+            if (this.sessions.has(target.id) && (target.queuedSends ?? []).some((q) => q.requestId === m.requestId)) {
+              this.post({ type: 'queuedMessage', sessionId: target.id, requestId: m.requestId, state: 'queued' });
+            }
+          });
           break;
         }
         if (target.activeRequestId || target.queuedSends?.length) {
@@ -1201,6 +1283,17 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         // Sent as queued, but the turn ended before it arrived: it still needs its bubble.
         if (m.queued) this.post({ type: 'userEcho', sessionId: target.id, requestId: m.requestId, text: m.text });
         await this.handleSend(m);
+        break;
+      }
+      case 'dequeue': {
+        // Chip pull-back: drop the queued/steering send; withdraw a pending steer engine-side.
+        const t = this.sessions.get(m.sessionId ?? this.viewedId());
+        const i = (t?.queuedSends ?? []).findIndex((q) => q.requestId === m.requestId);
+        if (t && i >= 0) {
+          const item = t.queuedSends![i];
+          t.queuedSends!.splice(i, 1);
+          if (t.pendingSteer?.delete(m.requestId)) t.steerCancel?.(item.text);
+        }
         break;
       }
       case 'approvePlan':
@@ -1216,7 +1309,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         await this.handleResume(m);
         break;
       case 'askUserResponse': {
-        const s = this.sessions.get(m.sessionId ?? this.viewedSessionId);
+        const s = this.sessions.get(m.sessionId ?? this.viewedId());
         const resolve = s?.pendingAskUser.get(m.callId);
         if (s && resolve) {
           s.pendingAskUser.delete(m.callId);
@@ -1235,10 +1328,10 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         if (m.sessionId) await this.deleteSession(m.sessionId);
         break;
       case 'cancel':
-        this.stopRun(m.sessionId ?? this.viewedSessionId);
+        this.stopRun(m.sessionId ?? this.viewedId());
         break;
       case 'editApprovalResponse': {
-        const s = this.sessions.get(m.sessionId ?? this.viewedSessionId);
+        const s = this.sessions.get(m.sessionId ?? this.viewedId());
         const resolve = s?.pendingApprovals.get(m.id);
         if (s && resolve) {
           s.pendingApprovals.delete(m.id);
@@ -1250,7 +1343,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         break;
       }
       case 'permissionAskResponse': {
-        const s = this.sessions.get(m.sessionId ?? this.viewedSessionId);
+        const s = this.sessions.get(m.sessionId ?? this.viewedId());
         if (s) this.settlePermission(s, m.id, m.response);
         break;
       }
@@ -1447,7 +1540,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 
         this.post({ type: 'usageTotals', totals: this.currentUsageTotals(this.current()) });
         void this.sendConfig();
-        this.post({ type: 'notice', sessionId: this.viewedSessionId, text: 'Usage data cleared.', icon: 'trash' });
+        this.post({ type: 'notice', sessionId: this.viewedId(), text: 'Usage data cleared.', icon: 'trash' });
         break;
       }
       case 'restoreCheckpoint':
@@ -1690,14 +1783,14 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     for (const uri of picked) {
       try {
         if (!isSupportedAttachmentPath(uri.fsPath)) {
-          this.post({ type: 'notice', sessionId: this.viewedSessionId, text: `Skipped ${vscode.workspace.asRelativePath(uri)} — unsupported file type. Attach images, PDFs, or documents.` });
+          this.post({ type: 'notice', sessionId: this.viewedId(), text: `Skipped ${vscode.workspace.asRelativePath(uri)} — unsupported file type. Attach images, PDFs, or documents.` });
           continue;
         }
         const attachment = await buildAttachmentFromUri(uri, 'pick');
         this.post({ type: 'attachmentAdded', attachment });
         this.warnIfPdfTextExtractionFailed(attachment);
       } catch (e) {
-        this.post({ type: 'error', sessionId: this.viewedSessionId, message: `Could not read ${uri.fsPath}: ${e instanceof Error ? e.message : e}` });
+        this.post({ type: 'error', sessionId: this.viewedId(), message: `Could not read ${uri.fsPath}: ${e instanceof Error ? e.message : e}` });
       }
     }
   }
@@ -1713,7 +1806,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       if (!why || why.startsWith('getText returned no text')) return;
       this.post({
         type: 'notice',
-        sessionId: this.viewedSessionId,
+        sessionId: this.viewedId(),
         text: `Couldn't read text from "${attachment.name}" — the PDF reader failed (${why.slice(0, 300)}). Falling back to sending the pages as images.`,
       });
     }
@@ -1742,7 +1835,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   private async attachFromDataUrl(m: Extract<InMessage, { type: 'attachFromDataUrl' }>): Promise<void> {
     if (!m || !m.dataUrl || !m.name) return;
     const dataMatch = /^data:([^;,]+)?(;base64)?,(.*)$/s.exec(m.dataUrl);
-    if (!dataMatch) { this.post({ type: 'error', sessionId: this.viewedSessionId, message: 'Invalid file data.' }); return; }
+    if (!dataMatch) { this.post({ type: 'error', sessionId: this.viewedId(), message: 'Invalid file data.' }); return; }
     const isBase64 = Boolean(dataMatch[2]);
     const payload = dataMatch[3] ?? '';
     const bytes = isBase64 ? Buffer.from(payload, 'base64') : Buffer.from(decodeURIComponent(payload), 'utf-8');
@@ -1751,7 +1844,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     try {
       if (kind === 'image') {
         if (bytes.byteLength > IMAGE_BYTE_LIMIT) {
-          this.post({ type: 'error', sessionId: this.viewedSessionId, message: `Image is too large (${(bytes.byteLength / 1024 / 1024).toFixed(1)} MB; max ${IMAGE_BYTE_LIMIT / 1024 / 1024} MB).` });
+          this.post({ type: 'error', sessionId: this.viewedId(), message: `Image is too large (${(bytes.byteLength / 1024 / 1024).toFixed(1)} MB; max ${IMAGE_BYTE_LIMIT / 1024 / 1024} MB).` });
           return;
         }
         const attachment: Attachment = {
@@ -1768,7 +1861,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       }
 
       const folder = vscode.workspace.workspaceFolders?.[0];
-      if (!folder) { this.post({ type: 'error', sessionId: this.viewedSessionId, message: 'Open a folder first — non-image attachments need a workspace to land in.' }); return; }
+      if (!folder) { this.post({ type: 'error', sessionId: this.viewedId(), message: 'Open a folder first — non-image attachments need a workspace to land in.' }); return; }
       const dir = vscode.Uri.joinPath(folder.uri, '.tiermux', 'attach');
       await vscode.workspace.fs.createDirectory(dir);
       const fileUri = vscode.Uri.joinPath(dir, m.name.replace(/^.*[\\/]/, '') || 'attachment');
@@ -1777,7 +1870,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       this.post({ type: 'attachmentAdded', attachment });
       this.warnIfPdfTextExtractionFailed(attachment);
     } catch (e) {
-      this.post({ type: 'error', sessionId: this.viewedSessionId, message: `Could not attach ${m.name}: ${e instanceof Error ? e.message : e}` });
+      this.post({ type: 'error', sessionId: this.viewedId(), message: `Could not attach ${m.name}: ${e instanceof Error ? e.message : e}` });
     }
   }
 
@@ -2160,6 +2253,64 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     }
   }
 
+  /** The /tasks popover's data feed — same registry /tasks reads, structured for rows. */
+  private postBackgroundTasks(sessionId: string): void {
+    const tasks = taskRegistryFor(sessionId).list().map((t) => ({
+      id: t.id, command: t.command, status: t.status, startedAt: t.startedAt,
+      ...(t.note ? { note: t.note } : {}),
+    }));
+    this.post({ type: 'backgroundTasks', sessionId, tasks });
+  }
+
+  /** Push backgroundTasks to the webview whenever this session's registry mutates — spawn,
+   *  exit, stop, idle-kill — so the toolbar badge/popover update mid-turn, not just at
+   *  turn end. Subscribed once per session from makeAgentOpts (every run type funnels
+   *  through it); the registry dies with the session so no unsubscribe is needed. */
+  private watchTasks(sessionId: string): void {
+    if (this.taskWatch.has(sessionId)) return;
+    this.taskWatch.add(sessionId);
+    taskRegistryFor(sessionId).onChange(() => this.postBackgroundTasks(sessionId));
+  }
+
+  /** `/tasks` — the user-side view of the background-task registry (taskRegistry.ts). The
+   *  model already has taskOutput {list,read,stop}; this is the same surface without spending
+   *  a model call: `/tasks` lists this session's tasks, `/tasks stop <id>` kills one,
+   *  `/tasks stop-all` kills every running one. */
+  private postTasks(sessionId: string, rest: string, requestId: string): void {
+    const reply = (text: string): void => {
+      this.post({ type: 'assistantMessage', sessionId, requestId, text });
+    };
+    const registry = taskRegistryFor(sessionId);
+    const arg = rest.trim();
+    const stopMatch = /^stop\s+(\S+)$/i.exec(arg);
+    if (stopMatch) {
+      const t = registry.stop(stopMatch[1], 'the user');
+      reply(t ? `Stopped \`${t.id}\` — ${t.command}` : `No background task \`${stopMatch[1]}\` in this session.`);
+      return;
+    }
+    if (/^stop-all$/i.test(arg)) {
+      const running = registry.list().filter((t) => t.status === 'running');
+      for (const t of running) registry.stop(t.id, 'the user');
+      reply(running.length
+        ? `Stopped ${running.length} background task${running.length === 1 ? '' : 's'}.`
+        : 'No running background tasks.');
+      return;
+    }
+    if (arg) {
+      reply('Usage: `/tasks` lists background tasks · `/tasks stop <id>` kills one · `/tasks stop-all` kills all running.');
+      return;
+    }
+    const tasks = registry.list();
+    if (!tasks.length) {
+      reply('No background tasks in this session. The agent starts them with `runCommand {"background":true}` (dev servers, watchers, long builds).');
+      return;
+    }
+    const now = Date.now();
+    const running = tasks.filter((t) => t.status === 'running').length;
+    const lines = tasks.map((t) => `- ${formatTaskLine(t, now)}`);
+    reply(`**Background tasks** — ${running} running, ${tasks.length} total:\n\n${lines.join('\n')}\n\nStop one: \`/tasks stop <id>\` · all: \`/tasks stop-all\``);
+  }
+
   /** The next message sent while this session's turn was running, now that it has settled. */
   private drainQueued(s: Session): void {
     const next = s.queuedSends?.shift();
@@ -2208,6 +2359,11 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       await this.runExplore(m, slash.rest, target);
       return;
     }
+    if (slash?.name === 'tasks') {
+      const s = target ?? this.current();
+      this.postTasks(s.id, slash.rest, m.requestId);
+      return;
+    }
     let prompt = m.text;
     const skill = slash && this.skills().get(slash.name);
     if (slash && skill) {
@@ -2220,6 +2376,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     s.model = m.model;
     s.reasoningEffort = m.reasoningEffort;
     diagLog('sendMessage', `requestId=${m.requestId} mode=${m.mode} pinnedModel="${m.model ?? '<none>'}" reasoningEffort=${m.reasoningEffort ?? '<none>'}`);
+    // Repo-shipped hooks are consent-gated: ask once per hooks.json content before the turn
+    // that would fire them. Best-effort and cheap when no file exists.
+    await this.maybePromptHooksConsent();
     // Mentions come from what the user typed, never from a skill body — a repo-shipped skill
     // could otherwise pull any `@~/file` into context.
     const mentionResult = await resolveMentions(slash && skill ? slash.rest : prompt).catch(() => ({ text: '', count: 0 }));
@@ -2344,6 +2503,10 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       // starts with room instead of mid-turn pruning evicting evidence. Cooldown-bounded so
       // a failed condense never retries on every send. Manual /compact is unaffected.
       await this.maybeAutoCondense(s);
+      if (!this.sessionStartFired.has(s.id)) {
+        this.sessionStartFired.add(s.id);
+        void this.fireSessionStartHooks(s);
+      }
       const cbk = this.agentCallbacks(s, m.requestId, m.mode as Mode);
       const sdkMode = m.mode as AgentMode;
       const runner = sdkMode === 'plan' ? runPlanStream : sdkMode === 'ask' ? runAskStream : runAgentStream;
@@ -2494,7 +2657,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     for (const s of this.sessions.values()) {
       s.checkpoints.clear();
       this.persist(s.id);
-      if (s.id === this.viewedSessionId) await this.postCheckpoints(s);
+      if (s.id === this.viewedId()) await this.postCheckpoints(s);
     }
   }
 
@@ -2520,7 +2683,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     const cps = s.checkpoints.list();
     if (!cps.length) { this.post({ type: 'changedFiles', sessionId: s.id, id: '', files: [] }); return; }
     const id = cps[0].id;
-    const files = await s.checkpoints.agentChangedFiles(id);
+    const files = await s.checkpoints.changedFilesWithStats(id);
     this.post({ type: 'changedFiles', sessionId: s.id, id, files });
   }
 
@@ -2638,9 +2801,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       await vscode.workspace.fs.writeFile(uri, new TextEncoder().encode(body));
       // Pass the URI directly on the notice (not looked up via s.pendingPlanFile at click
       // time) so the click still works after approval clears pendingPlanFile.
-      this.post({ type: 'notice', sessionId: this.viewedSessionId, text: `Plan saved to ${vscode.workspace.asRelativePath(uri)}`, icon: 'save', action: { kind: 'openPlanFile', uri: uri.toString() } });
+      this.post({ type: 'notice', sessionId: this.viewedId(), text: `Plan saved to ${vscode.workspace.asRelativePath(uri)}`, icon: 'save', action: { kind: 'openPlanFile', uri: uri.toString() } });
     } catch (e) {
-      this.post({ type: 'notice', sessionId: this.viewedSessionId, text: `Could not save plan file: ${e instanceof Error ? e.message : String(e)}` });
+      this.post({ type: 'notice', sessionId: this.viewedId(), text: `Could not save plan file: ${e instanceof Error ? e.message : String(e)}` });
     }
   }
 
@@ -2978,6 +3141,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     const executingRequestId = s.activeRequestId;
     for (const q of s.queuedSends ?? []) this.post({ type: 'queuedMessage', sessionId: s.id, requestId: q.requestId, state: 'dropped' });
     s.queuedSends = [];
+    s.pendingSteer?.clear();
     s.cancel?.cancel();
     s.activeRequestId = undefined; // invalidates the run's liveness guard (isActiveRun)
     // The run's own finally is skipped by that guard, so a stopped turn must not be left
@@ -2998,6 +3162,55 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     this.post({ type: 'busy', sessionId, busy: false });
   }
 
+  /** Consent record for THIS workspace's `.tiermux/hooks.json`, keyed by content hash in
+   *  workspaceState (already per-workspace) — editing the file changes the hash and re-asks.
+   *  Project hooks stay inert until approved; `tiermux.agent.hooks` user hooks never need it. */
+  private hooksConsent(): { approved: boolean } {
+    try {
+      const { hooks, hash } = loadProjectHooks(effectiveRootUri().fsPath);
+      if (!hooks.length || !hash) return { approved: false };
+      const stored = this.deps.workspaceState.get<{ hash: string; decision: 'approved' | 'denied' }>(HOOKS_CONSENT_KEY);
+      return { approved: stored?.hash === hash && stored.decision === 'approved' };
+    } catch { return { approved: false }; }
+  }
+
+  private hooksPrompted = new Set<string>();
+  private sessionStartFired = new Set<string>();
+
+  /** One modal per hooks.json content per window: approve stores the hash, anything else
+   *  stores 'denied' for that hash (re-ask only when the file changes). Best-effort — a
+   *  consent failure leaves project hooks inert, never blocks the send. */
+  private async maybePromptHooksConsent(): Promise<void> {
+    try {
+      const { hooks, hash } = loadProjectHooks(effectiveRootUri().fsPath);
+      if (!hooks.length || !hash || this.hooksPrompted.has(hash)) return;
+      const stored = this.deps.workspaceState.get<{ hash: string }>(HOOKS_CONSENT_KEY);
+      if (stored?.hash === hash) return;
+      this.hooksPrompted.add(hash);
+      const list = hooks.map((h) => `• ${h.event}${h.matcher ? ` [${h.matcher}]` : ''} — \`${h.command}\``).join('\n');
+      const pick = await vscode.window.showWarningMessage(
+        `This workspace's \`.tiermux/hooks.json\` declares ${hooks.length} hook(s) that run shell commands automatically on agent events:\n\n${list}\n\nApprove them for this exact file? Editing the file will ask again.`,
+        { modal: true }, 'Approve', 'Not now');
+      await this.deps.workspaceState.update(HOOKS_CONSENT_KEY,
+        { hash, decision: pick === 'Approve' ? 'approved' : 'denied' });
+    } catch { /* consent is best-effort */ }
+  }
+
+  /** SessionStart hooks fire once per session, before the first agent run — output lands as
+   *  transcript notices. Fire-and-forget: a hook can delay the notice, never the turn. */
+  private async fireSessionStartHooks(s: Session): Promise<void> {
+    try {
+      const runner = createHookRunner({
+        hooks: loadApprovedHooks({ projectApproved: this.hooksConsent().approved }),
+        sessionId: s.id,
+      });
+      if (!runner) return;
+      for (const text of await runner.sessionStart()) {
+        this.post({ type: 'notice', sessionId: s.id, text });
+      }
+    } catch { /* a hook must never cost the turn */ }
+  }
+
   private makeAgentOpts(
     s: Session,
     requestId: string,
@@ -3007,6 +3220,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     pinnedModel?: string,
     excludeModels?: string[],
   ): AgentOpts {
+    this.watchTasks(s.id); // realtime badge: registry mutations push backgroundTasks live
     return {
       messages: s.history,
       mode,
@@ -3034,7 +3248,10 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         return i?.workspaceFolderValue ?? i?.workspaceValue ?? i?.globalValue;
       })(),
       verifyFixRounds: vscode.workspace.getConfiguration('tiermux.agent').get<number>('verifyFixRounds', 1),
+      lintFixRounds: vscode.workspace.getConfiguration('tiermux.agent').get<number>('lintFixRounds', 1),
+      hooksApproved: this.hooksConsent().approved,
       auditTodos: vscode.workspace.getConfiguration('tiermux.agent').get<boolean>('auditTodos', true),
+      reviewGate: vscode.workspace.getConfiguration('tiermux.agent').get<boolean>('reviewGate', true),
       ...callbacks,
     };
   }
@@ -3048,6 +3265,23 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     const live = (): boolean => this.isActiveRun(s, requestId);
     /** "platform::modelId" → the "Provider/model-id" display string the popover and footer use. */
     const displayModelName = (key: string): string => this.displayModelName(key);
+
+    // Live command output: runCommand reports its rolling tail mid-execution; the card needs the
+    // call's name/args to re-render its header, cached from the 'running' ToolEvent.
+    const toolMeta = new Map<string, { name: string; args: unknown }>();
+    const pendingToolOutputs = new Map<string, string>();
+    let lastToolOutputAt = 0;
+    let toolOutputTimer: ReturnType<typeof setTimeout> | undefined;
+    const flushToolOutput = (): void => {
+      toolOutputTimer = undefined;
+      if (!pendingToolOutputs.size || !live()) { pendingToolOutputs.clear(); return; }
+      lastToolOutputAt = Date.now();
+      for (const [toolCallId, detail] of pendingToolOutputs) {
+        const meta = toolMeta.get(toolCallId);
+        if (meta) this.post({ type: 'toolStatus', sessionId: s.id, requestId, toolCallId, name: meta.name, args: meta.args, state: 'running', detail });
+      }
+      pendingToolOutputs.clear();
+    };
 
     // Reasoning stream: ONE block per thinking burst (think→tool→think timeline). A tool call
     // settles the current burst with its duration and advances the segment id so the next delta
@@ -3139,6 +3373,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         const mappedState = e.state === 'queued' ? 'running' : e.state as 'running' | 'done' | 'error';
         if (mappedState === 'running') {
           if (!s.toolStartTimes.has(e.toolCallId)) s.toolStartTimes.set(e.toolCallId, Date.now());
+          toolMeta.set(e.toolCallId, { name: e.name, args: e.args });
+        } else {
+          toolMeta.delete(e.toolCallId);
         }
         let durationMs: number | undefined;
         if (mappedState === 'done' || mappedState === 'error') {
@@ -3198,6 +3435,13 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
           this.persist(s.id);
         }
       },
+      onToolOutput: (toolCallId, detail) => {
+        if (!live() || !toolMeta.has(toolCallId)) return;
+        pendingToolOutputs.set(toolCallId, detail);
+        const wait = 250 - (Date.now() - lastToolOutputAt);
+        if (wait <= 0) flushToolOutput();
+        else if (!toolOutputTimer) toolOutputTimer = setTimeout(flushToolOutput, wait);
+      },
       onReasoning: (text) => {
         if (!live()) return;
         if (!text) return;
@@ -3211,7 +3455,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         this.post({ type: 'toolStatus', sessionId: s.id, requestId, toolCallId: reasoningId(), name: 'reasoning', args: undefined, state: 'running', detail: reasoningText });
       },
       onStep: (phase, label) => { if (!live()) return; s.lastStepLabel = label; this.post({ type: 'agentStep', sessionId: s.id, requestId, phase: phase as 'thinking' | 'synthesizing' | 'done', label }); },
-      onSteerReady: (steer) => { s.steer = live() ? steer : undefined; },
+      onSteerReady: (steer, cancelSteer) => { s.steer = live() ? steer : undefined; s.steerCancel = live() ? cancelSteer : undefined; },
+      onTokens: (tokens) => { if (live()) this.post({ type: 'turnTokens', sessionId: s.id, tokens }); },
       onTodos: (todos) => {
         if (!live()) return;
         s.lastTodos = todos;

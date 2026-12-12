@@ -1610,6 +1610,87 @@ async function main() {
       out.workReport === undefined, JSON.stringify(out.workReport));
   }
 
+  // ── Scenario 28e: the LINT GATE — per-edit linter, bounded fix rounds ────────
+  // Same mechanical family as the verify gate (invariant 8): the linter's exit code on the
+  // files the turn touched is the trigger; 'off' disables; no linter ⇒ silence.
+  {
+    const ws = makeWorkspace();
+    const g = globalThis as { __tiermuxTestConfig?: Record<string, unknown> };
+    const prev = g.__tiermuxTestConfig;
+    g.__tiermuxTestConfig = { ...(prev ?? {}), lintCommand: 'node -e "process.exit(0)"' };
+    let out: AgentResult;
+    try {
+      const model = createMockModel([
+        { toolCalls: [{ toolName: 'editFile', input: { path: 'foo.txt', search: 'hello', replace: 'linted' } }] },
+        { text: 'edited' },
+      ], 's28e');
+      out = await runWithWorkspaceRoot(ws.root, () => engineTurn(model, engineOpts({
+        messages: [{ role: 'user', content: 'edit foo.txt' }],
+        mode: 'agent',
+        autoApprove: true,
+      })));
+    } finally {
+      g.__tiermuxTestConfig = prev;
+    }
+    ok('28e. a clean lint pass is reported', out.lintOutcome === 'passed', `lintOutcome=${out.lintOutcome}`);
+    ok('28e. the report carries the lint record', out.workReport?.lintOutcome === 'passed' && out.workReport?.lintCmd?.includes('process.exit(0)'),
+      JSON.stringify({ o: out.workReport?.lintOutcome, c: out.workReport?.lintCmd }));
+  }
+
+  // ── Scenario 28f: a FAILING lint command drives BOUNDED fix rounds ──────────
+  {
+    const ws = makeWorkspace();
+    const g = globalThis as { __tiermuxTestConfig?: Record<string, unknown> };
+    const prev = g.__tiermuxTestConfig;
+    g.__tiermuxTestConfig = { ...(prev ?? {}), lintCommand: 'node -e "process.exit(1)"' };
+    let out: AgentResult;
+    let model!: ReturnType<typeof createMockModel>;
+    try {
+      model = createMockModel([
+        { toolCalls: [{ toolName: 'editFile', input: { path: 'foo.txt', search: 'hello', replace: 'lintfail' } }] },
+        { text: 'edited' },
+        { text: 'attempted lint fix 1' },
+        { text: 'attempted lint fix 2' },
+      ], 's28f');
+      out = await runWithWorkspaceRoot(ws.root, () => engineTurn(model, engineOpts({
+        messages: [{ role: 'user', content: 'edit foo.txt' }],
+        mode: 'agent',
+        autoApprove: true,
+        lintFixRounds: 2,
+      })));
+    } finally {
+      g.__tiermuxTestConfig = prev;
+    }
+    ok('28f. persistent lint findings are reported as failed', out.lintOutcome === 'failed', `lintOutcome=${out.lintOutcome}`);
+    ok('28f. the fix rounds are BOUNDED by the setting', out.workReport?.lintRounds === 2, String(out.workReport?.lintRounds));
+    ok('28f. the agent owned the recheck (2 + 2 lint rounds = 4 model calls)',
+      model.calls.length === 4, `calls=${model.calls.length}`);
+    ok('28f. the turn summary survives the lint rounds', out.text.startsWith('edited'), JSON.stringify(out.text));
+  }
+
+  // ── Scenario 28g: lintCommand 'off' and no-lintable-files both stay silent ──
+  {
+    const ws = makeWorkspace();
+    const g = globalThis as { __tiermuxTestConfig?: Record<string, unknown> };
+    const prev = g.__tiermuxTestConfig;
+    g.__tiermuxTestConfig = { ...(prev ?? {}), lintCommand: 'off' };
+    let out: AgentResult;
+    try {
+      const model = createMockModel([
+        { toolCalls: [{ toolName: 'editFile', input: { path: 'foo.txt', search: 'hello', replace: 'off' } }] },
+        { text: 'edited' },
+      ], 's28g');
+      out = await runWithWorkspaceRoot(ws.root, () => engineTurn(model, engineOpts({
+        messages: [{ role: 'user', content: 'edit foo.txt' }],
+        mode: 'agent',
+        autoApprove: true,
+      })));
+    } finally {
+      g.__tiermuxTestConfig = prev;
+    }
+    ok('28g. lintCommand "off" disables the gate', out.lintOutcome === undefined, String(out.lintOutcome));
+  }
+
   // ── Scenario 29: `commandApproval: "never"` DISABLES the shell ───────────────
   // package.json says "Disable terminal command execution entirely"; policyFromSettings used to
   // fold it into full-auto, so the setting that switches the shell OFF auto-approved every
@@ -1699,7 +1780,123 @@ async function main() {
     ok('31. calling it returns the skill body', result.includes('SECRET-DEPLOY-STEPS'), result.slice(0, 120));
   }
 
-  console.log(failures === 0 ? '\nALL 32 FOUNDATION SCENARIOS PASS — gate open for steps 9-10' : `\n${failures} FAILURE(S) — FOUNDATION GATE BLOCKED, adapt the plan before deleting`);
+  // ── Scenario 32: the REVIEW GATE (L3) — an independent critic reads the diff ──
+  // Same bounded shape as the todo audit: agent mode, multi-file turns only, one read-only
+  // sub-agent, ONE fix pass on FINDINGS, best-effort (a dead reviewer never loses the turn).
+  {
+    const { __setSubagentModelForTests } = await import('../src/agent/core/subagent');
+
+    // (a) FINDINGS → the turn gets one fix pass with the report, outcome recorded
+    {
+      const ws = makeWorkspace();
+      const reviewer = createMockModel([{ text: 'foo.txt:1 — the replace dropped the trailing newline.\nVERDICT: FINDINGS' }], 's32-review');
+      __setSubagentModelForTests(reviewer as never);
+      const m = createMockModel([
+        { toolCalls: [{ toolName: 'editFile', input: { path: 'foo.txt', search: 'hello', replace: 'done' } }] },
+        { toolCalls: [{ toolName: 'editFile', input: { path: 'bar.txt', search: 'second', replace: 'changed' } }] },
+        { text: 'finished' },
+        { text: 'fixed what the review found' },
+      ], 's32-a');
+      const out = await runWithWorkspaceRoot(ws.root, () => engineTurn(m, engineOpts({
+        messages: [{ role: 'user', content: 'change two files' }],
+        mode: 'agent', autoApprove: true, reviewGate: true,
+      })));
+      __setSubagentModelForTests(undefined);
+      const sawTask = JSON.stringify(reviewer.calls[0]?.messages ?? []);
+      ok('32. the reviewer was asked about the changed files', sawTask.includes('foo.txt') && sawTask.includes('bar.txt'), sawTask.slice(0, 160));
+      ok('32. findings are reported', out.reviewOutcome === 'findings', String(out.reviewOutcome));
+      ok('32. and the turn got ONE fix pass with the report',
+        JSON.stringify(m.calls[m.calls.length - 1]?.messages ?? []).includes('found defects'), `calls=${m.calls.length}`);
+      ok('32. the work still ships', out.text.length > 0 && ws.read('foo.txt') === 'done world', ws.read('foo.txt'));
+      ok('32. the work report carries the verdict', out.workReport?.reviewOutcome === 'findings', String(out.workReport?.reviewOutcome));
+    }
+
+    // (b) CLEAN → no extra pass, outcome recorded
+    {
+      const ws = makeWorkspace();
+      const reviewer = createMockModel([{ text: 'Both edits look right.\nVERDICT: CLEAN' }], 's32-clean');
+      __setSubagentModelForTests(reviewer as never);
+      const m = createMockModel([
+        { toolCalls: [{ toolName: 'editFile', input: { path: 'foo.txt', search: 'hello', replace: 'done' } }] },
+        { toolCalls: [{ toolName: 'editFile', input: { path: 'bar.txt', search: 'second', replace: 'changed' } }] },
+        { text: 'finished' },
+      ], 's32-b');
+      const out = await runWithWorkspaceRoot(ws.root, () => engineTurn(m, engineOpts({
+        messages: [{ role: 'user', content: 'change two files' }],
+        mode: 'agent', autoApprove: true, reviewGate: true,
+      })));
+      __setSubagentModelForTests(undefined);
+      ok('32. a clean review adds no pass', out.reviewOutcome === 'clean' && m.calls.length === 3, `${out.reviewOutcome} calls=${m.calls.length}`);
+    }
+
+    // (c) gate off, single-file turn, or a dead reviewer → never fires / never loses the turn
+    {
+      const ws = makeWorkspace();
+      const reviewer = createMockModel([{ text: 'VERDICT: CLEAN' }], 's32-off');
+      __setSubagentModelForTests(reviewer as never);
+
+      // reviewGate:false with two changed files → reviewer never called
+      const m1 = createMockModel([
+        { toolCalls: [{ toolName: 'editFile', input: { path: 'foo.txt', search: 'hello', replace: 'done' } }] },
+        { toolCalls: [{ toolName: 'editFile', input: { path: 'bar.txt', search: 'second', replace: 'changed' } }] },
+        { text: 'finished' },
+      ], 's32-c1');
+      const out1 = await runWithWorkspaceRoot(ws.root, () => engineTurn(m1, engineOpts({
+        messages: [{ role: 'user', content: 'change two files' }],
+        mode: 'agent', autoApprove: true, reviewGate: false,
+      })));
+      ok('32. reviewGate:false disables it', reviewer.calls.length === 0 && out1.reviewOutcome === undefined);
+
+      // ONE file touched by TWO tools → changedFilesFrom yields two entries but the path
+      // count is one — below the threshold, reviewer never called (regression: tool+path
+      // dedup used to let writeFile+editFile on one file fake a multi-file turn)
+      const ws2 = makeWorkspace();
+      const m2 = createMockModel([
+        { toolCalls: [{ toolName: 'writeFile', input: { path: 'foo.txt', content: 'rewritten' } }] },
+        { toolCalls: [{ toolName: 'editFile', input: { path: 'foo.txt', search: 'rewritten', replace: 'final' } }] },
+        { text: 'finished' },
+      ], 's32-c2');
+      const out2 = await runWithWorkspaceRoot(ws2.root, () => engineTurn(m2, engineOpts({
+        messages: [{ role: 'user', content: 'change one file twice' }],
+        mode: 'agent', autoApprove: true, reviewGate: true,
+      })));
+      ok('32. one file via two tools never reaches the reviewer', reviewer.calls.length === 0 && out2.reviewOutcome === undefined);
+
+      // a verdict-free report → gate skips quietly, turn unaffected
+      const ws2b = makeWorkspace();
+      const muteReviewer = createMockModel([{ text: 'I could not run git diff — no verdict.' }], 's32-mute');
+      __setSubagentModelForTests(muteReviewer as never);
+      const m2b = createMockModel([
+        { toolCalls: [{ toolName: 'editFile', input: { path: 'foo.txt', search: 'hello', replace: 'done' } }] },
+        { toolCalls: [{ toolName: 'editFile', input: { path: 'bar.txt', search: 'second', replace: 'changed' } }] },
+        { text: 'finished' },
+      ], 's32-c2b');
+      const out2b = await runWithWorkspaceRoot(ws2b.root, () => engineTurn(m2b, engineOpts({
+        messages: [{ role: 'user', content: 'change two files' }],
+        mode: 'agent', autoApprove: true, reviewGate: true,
+      })));
+      __setSubagentModelForTests(reviewer as never);
+      ok('32. no verdict skips the gate quietly', muteReviewer.calls.length === 1 && out2b.reviewOutcome === undefined && out2b.text.length > 0);
+
+      // reviewer throws → the turn still ships
+      const deadReviewer = { doStream: () => { throw new Error('provider down'); } };
+      __setSubagentModelForTests(deadReviewer as never);
+      const ws3 = makeWorkspace();
+      const m3 = createMockModel([
+        { toolCalls: [{ toolName: 'editFile', input: { path: 'foo.txt', search: 'hello', replace: 'done' } }] },
+        { toolCalls: [{ toolName: 'editFile', input: { path: 'bar.txt', search: 'second', replace: 'changed' } }] },
+        { text: 'finished' },
+      ], 's32-c3');
+      const out3 = await runWithWorkspaceRoot(ws3.root, () => engineTurn(m3, engineOpts({
+        messages: [{ role: 'user', content: 'change two files' }],
+        mode: 'agent', autoApprove: true, reviewGate: true,
+      })));
+      __setSubagentModelForTests(undefined);
+      ok('32. a dead reviewer never loses the turn', out3.text.length > 0 && out3.reviewOutcome === undefined, String(out3.reviewOutcome));
+    }
+  }
+
+  console.log(failures === 0 ? '\nALL 33 FOUNDATION SCENARIOS PASS — gate open for steps 9-10' : `\n${failures} FAILURE(S) — FOUNDATION GATE BLOCKED, adapt the plan before deleting`);
   process.exit(failures === 0 ? 0 : 1);
 }
 

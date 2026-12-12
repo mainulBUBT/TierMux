@@ -2,7 +2,10 @@
 // windows. Ordering is readable: pin → task table → speed class → intelligence rank, with an
 // OPTIONAL user-feedback tiebreak (👍/👎 from ModelStatsStore) that picks the preferred model
 // among otherwise-equal peers. No learned health scoring, no hedging — a slow-model demotion
-// was tried for a day in 2026-09 and removed; do not re-add. Sources are injected at
+// was tried for a day in 2026-09 and removed; do not re-add. Measured TTFT (latencyTracker)
+// is a tiebreak only: it sits between headroom and declared speed in the tail order, so it
+// can reorder peers the deterministic keys already tied but never lift/demote across
+// tier/rank/vote; unmeasured models keep their declared speed class. Sources are injected at
 // activation via setModelSources; headless callers get keyless platforms only.
 
 import type { Catalog } from '../catalog/catalog';
@@ -13,6 +16,8 @@ import { allPlatformInfo, platformCarriesRawPdf, platformFlattensContent, setCus
 import type { ChatMessage, CatalogModel } from '../shared/types';
 import { classifyTask, type TaskKind } from '../agent/routing';
 import { RateTracker } from './rateTracker';
+import { LatencyTracker } from './latencyTracker';
+import type { LatencyStore } from '../config/latencyStore';
 import { TIER_ORDER, tierOf, type ModelTier } from '../catalog/discovery';
 import type { QuotaStore } from '../config/quotaStore';
 import type { TaskRoundStore } from '../config/taskRoundStore';
@@ -245,6 +250,22 @@ export function setQuotaStore(store: QuotaStore | undefined): void {
 /** Record a request against the declared rpm/rpd windows — called on every served candidate. */
 export function recordRequest(platform: string, modelId: string): void {
   rateTracker.record(platform, modelId);
+}
+
+/** Measured-TTFT aggregates for the tail-order tiebreak (latencyTracker.ts). Hydrated from
+ *  the LatencyStore at activation so samples survive reloads and accumulate for the models
+ *  this user actually runs; module-level like rateTracker: one tracker per extension host. */
+let latencyTracker = new LatencyTracker();
+export function setLatencyStore(store: LatencyStore | undefined): void {
+  latencyTracker = new LatencyTracker(store);
+}
+/** Record one TTFT sample — called by routerProvider at every served candidate's first chunk. */
+export function recordLatency(platform: string, modelId: string, ttftMs: number): void {
+  latencyTracker.record(platform, modelId, ttftMs);
+}
+/** Test seam (latencyTiebreak e2e shares this module across scenarios). */
+export function __resetLatencyTracker(): void {
+  latencyTracker = new LatencyTracker();
 }
 
 /** Catalog lookup through the wired sources — lets callers resolve a served model's metadata
@@ -780,7 +801,7 @@ export async function selectModel(
   // ALWAYS pad the chain with the rest of the usable enabled models, best intelligence rank
   // first (settings order let whichever model sat first serve every task — 2026-08-28,
   // nemotron-3-ultra-free). Pinned models are exempt.
-  const ranked: Array<{ key: string; tier: ReturnType<typeof tierOf>; rank: number; speed: number; vote: number; headroom: number; small: number; blockedReason: string | undefined }> = [];
+  const ranked: Array<{ key: string; tier: ReturnType<typeof tierOf>; rank: number; speed: number; vote: number; headroom: number; ttft: number; small: number; blockedReason: string | undefined }> = [];
   // A wildcard resolves to a model that may also be enabled in its own right, so dedupe on what
   // was PICKED — chain alone is not enough, it is filled only after this loop.
   const takenTail = new Set<string>();
@@ -813,6 +834,9 @@ export async function selectModel(
       // model among equal peers. Zero without a stats store or any votes.
       vote: voteScore(taskKind, picked),
       headroom: rateTracker.headroom(platform, modelId, meta?.rpmLimit ?? null, meta?.rpdLimit ?? null),
+      // Measured-TTFT bucket (seconds) when ≥3 fresh samples exist, else the declared
+      // speed-class estimate on the same scale — see latencyTracker.ts.
+      ttft: latencyTracker.bucketSeconds(platform, modelId, tailSpeed),
       small: smallWindow(meta),
       // Same gate the table loop applies (2026-09-23) — a candidate the table skipped must
       // not silently re-lead from here just because it fell through to the unconditional
@@ -820,7 +844,8 @@ export async function selectModel(
       blockedReason: opts.requireTools ? headGateSkipReason(taskKind, tailTier, tailSpeed) : undefined,
     });
   }
-  // Tail order: speed class, then MODEL rank, then user feedback, then this row's speed (the
+  // Tail order: speed class, then MODEL rank, then user feedback, then measured TTFT, then
+  // this row's declared speed (the
   // fastest gateway for a model leads its slower twins) — all from the catalog. Feedback sits
   // between rank and speed on purpose: a liked model leads its rank even if a peer is faster,
   // and a disliked one sinks to the rank's end, but a vote can NEVER skip a higher rank. A
@@ -840,7 +865,7 @@ export async function selectModel(
   // derived, kept for ordering within a tier) no longer decides alone.
   // Window class sits after both gates and before tier: a large window leads any tier, but never
   // lifts a gated or slow row.
-  ranked.sort((a, b) => blocked(a) - blocked(b) || slowCapable(a) - slowCapable(b) || a.small - b.small || TIER_ORDER[a.tier] - TIER_ORDER[b.tier] || a.rank - b.rank || b.vote - a.vote || b.headroom - a.headroom || a.speed - b.speed);
+  ranked.sort((a, b) => blocked(a) - blocked(b) || slowCapable(a) - slowCapable(b) || a.small - b.small || TIER_ORDER[a.tier] - TIER_ORDER[b.tier] || a.rank - b.rank || b.vote - a.vote || b.headroom - a.headroom || a.ttft - b.ttft || a.speed - b.speed);
   // Quota-spreading among peers: rotate the head of each equal-tier, equal-rank, equal-speed,
   // equal-vote group so the NEXT turn leads with a different peer ("600 models, but it keeps
   // using the same 1-2"). Deterministic per taskKind via the SAME round counter the
@@ -854,12 +879,14 @@ export async function selectModel(
       const groupRank = ranked[i].rank;
       const groupSpeed = ranked[i].speed;
       const groupVote = ranked[i].vote;
+      const groupTtft = ranked[i].ttft;
       const groupSmall = ranked[i].small;
       let j = i;
-      // Peers = same tier, model rank, speed class, vote score AND window class, so rotation
-      // never lifts a slower gateway above a faster one of the same quality, nor a disliked
-      // model back above a liked one, nor a lower tier above a higher one.
-      while (j < ranked.length && ranked[j].tier === groupTier && ranked[j].rank === groupRank && ranked[j].speed === groupSpeed && ranked[j].vote === groupVote && ranked[j].small === groupSmall) j++;
+      // Peers = same tier, model rank, speed class, vote score, TTFT bucket AND window class,
+      // so rotation never lifts a slower gateway above a faster one of the same quality (by
+      // declared speed OR measured TTFT), nor a disliked model back above a liked one, nor a
+      // lower tier above a higher one.
+      while (j < ranked.length && ranked[j].tier === groupTier && ranked[j].rank === groupRank && ranked[j].speed === groupSpeed && ranked[j].vote === groupVote && ranked[j].ttft === groupTtft && ranked[j].small === groupSmall) j++;
       if (j - i > 1 && Number.isFinite(groupRank)) {
         const offset = counter % (j - i);          // 0..(groupSize-1)
         const rotated = [...ranked.slice(i, j).slice(offset), ...ranked.slice(i, j).slice(0, offset)];
@@ -910,8 +937,10 @@ export async function selectModel(
         // The winner explains WHY it won: label, plus a "your feedback" tag when the user's
         // 👍/👎 actually moved it (rationaleForServed strips everything through the
         // "— serves this turn" tail, so the tag rides in the label half).
+        const [rp, ...rr] = key.split('::');
+        const measuredTtft = latencyTracker.ttftMs(rp, rr.join('::'));
         const why = i === 0
-          ? `${label}${vote !== 0 ? ` · your ${vote > 0 ? '👍' : '👎'} (score ${vote > 0 ? '+' : ''}${vote})` : ''} — serves this turn`
+          ? `${label}${vote !== 0 ? ` · your ${vote > 0 ? '👍' : '👎'} (score ${vote > 0 ? '+' : ''}${vote})` : ''}${measuredTtft !== undefined ? ` · TTFT ~${(measuredTtft / 1000).toFixed(1)}s` : ''} — serves this turn`
           : `${label} — failover #${i}`;
         return {
           model: key,
