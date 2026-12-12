@@ -43,7 +43,7 @@ export function createAgentPicker(opts: AgentPickerOptions): AgentPickerHandle {
       class: 'tm-agent-trigger', type: 'button',
       'aria-label': 'Agent type — how the assistant handles your message',
     },
-    triggerIconEl, labelEl, icon(ICON.chevron, 'tm-agent-trigger-chev'),
+    triggerIconEl, labelEl, icon(ICON.chevronDown, 'tm-agent-trigger-chev'),
   );
 
   const listEl = el('div', { class: 'tm-agent-list' });

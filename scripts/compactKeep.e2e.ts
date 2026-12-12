@@ -22,6 +22,12 @@ const history: ModelMessage[] = [
   call('d', 'grep', { pattern: 'foo' }), result('d', 'grep', 'r'),
   call('e', 'grep', { pattern: 'bar' }), result('e', 'grep', 'r'),
   call('f', 'grep', { pattern: 'baz' }), result('f', 'grep', 'r'),
+  // Five more tool results push 'a' beyond the 8 most recent kept verbatim (2026-12-12: 3 → 8).
+  call('g', 'grep', { pattern: 'g' }), result('g', 'grep', 'r'),
+  call('h', 'grep', { pattern: 'h' }), result('h', 'grep', 'r'),
+  call('i', 'grep', { pattern: 'i' }), result('i', 'grep', 'r'),
+  call('j', 'grep', { pattern: 'j' }), result('j', 'grep', 'r'),
+  call('k', 'grep', { pattern: 'k' }), result('k', 'grep', 'r'),
 ];
 const text = (m: ModelMessage[]) => JSON.stringify(m);
 

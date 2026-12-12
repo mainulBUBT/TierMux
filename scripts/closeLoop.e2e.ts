@@ -196,6 +196,36 @@ async function main() {
       (await steered4) === true && r4.text.includes('First answer.') && r4.text.includes('Revised answer.'),
       JSON.stringify(r4.text));
   }
+  {
+    // (e) A steer still pending when the pass ends on the step cap: the SDK resolves it
+    // not-delivered ('stop-condition') — the engine reports false and the HOST queue+drain
+    // owns it from there. Contract test for that boundary.
+    const m5 = createMockModel([{ text: 'First answer.' }, { text: 'Answer to the steered note.' }], 'steer-at-cap');
+    let handle5: ((t: string) => Promise<boolean>) | undefined;
+    let steered5: Promise<boolean> | undefined;
+    const r5 = await turn(m5, { maxStepsPerTurn: 1, onSteerReady: (s) => { handle5 = s; }, onChunk: (t) => { if (handle5 && t.includes('First answer') && !steered5) steered5 = handle5('also check the note'); } });
+    ok('a steer at a clean step-cap end resolves not-delivered for the host to queue',
+      (await steered5) === false && m5.calls.length === 1 && r5.text.includes('First answer.'),
+      JSON.stringify({ steered: await steered5, calls: m5.calls.length, text: r5.text }));
+  }
+  {
+    // (f) Interrupt remake: the steer lands during TTFT (step prepared, no output yet); the SDK
+    // aborts the attempt and retries the SAME step with the steer inside — delivered into the
+    // final step, no step after it to acknowledge. The delivery pass must still answer it.
+    const m6 = createMockModel([
+      { hold: true, text: 'First attempt.' },
+      { text: 'Retry answer.' },
+      { text: 'Answer to the steered note.' },
+    ], 'steer-remake');
+    let handle6: ((t: string) => Promise<boolean>) | undefined;
+    const p6 = turn(m6, { onSteerReady: (s) => { handle6 = s; } });
+    for (let i = 0; i < 200 && !m6.held; i++) await new Promise((r) => setTimeout(r, 10));
+    const steered6 = handle6?.('also check the note');
+    const r6 = await p6;
+    ok('a steer consumed by an interrupt remake of the final step is answered by the delivery pass',
+      r6.text.includes('Answer to the steered note.'),
+      JSON.stringify({ steered: await steered6, calls: m6.calls.length, text: r6.text }));
+  }
 
   fs.rmSync(root, { recursive: true, force: true });
   console.log(bad === 0 ? '\nLoop closing holds.' : `\n${bad} FAILED`);

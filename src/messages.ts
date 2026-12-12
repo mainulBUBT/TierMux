@@ -199,6 +199,8 @@ export interface MentionItem {
 export type InMessage =
   | { type: 'ready' }
   | { type: 'sendMessage'; requestId: string; text: string; mode: Mode; model: string; reasoningEffort: ReasoningEffort; attachments?: Attachment[]; attachmentKinds?: Array<'file' | 'image' | 'pdf' | 'doc'>; /** Sent mid-turn: the webview holds its bubble until the host echoes it as it runs. */ queued?: boolean }
+  /** Pull a queued/steering send back into the composer (queue chip click). */
+  | { type: 'dequeue'; sessionId?: string; requestId: string }
   | { type: 'approvePlan'; requestId: string; approved: boolean; steps: string }
   | { type: 'executePlan'; requestId: string; steps: string }
   | { type: 'deferPlan'; requestId: string; steps: string }
@@ -275,11 +277,6 @@ export type InMessage =
   | { type: 'listBackgroundTasks' }
   /** The /tasks popover kills one task; the host re-posts the refreshed list. */
   | { type: 'stopBackgroundTask'; taskId: string }
-  /** Detach: open the chat in a separate editor-area window — an INDEPENDENT view with its
-   *  own session tracking (switching sessions in one window never moves the other). */
-  | { type: 'popOut'; sessionId?: string }
-  /** Attach: close the pop-out window; the sidebar pane un-collapses webview-side. */
-  | { type: 'closePopOut' }
   /** Mark announcements seen (clears the unseen dot). `ids` marks just those items — sent
    *  when a tip card is actually expanded, so the dot survives merely opening the page.
    *  Omitting `ids` marks everything ("Mark all read"). */
@@ -444,7 +441,8 @@ export type OutMessage =
   | { type: 'error'; sessionId?: string; requestId?: string; message: string }
   | { type: 'busy'; sessionId: string; busy: boolean }
   /** A message sent mid-turn waits for the turn ('queued'), or Stop dropped it unsent ('dropped'). */
-  | { type: 'queuedMessage'; sessionId: string; requestId: string; state: 'queued' | 'dropped' }
+  | { type: 'queuedMessage'; sessionId: string; requestId: string; state: 'queued' | 'steering' | 'dropped' }
+  | { type: 'turnTokens'; sessionId: string; tokens: number }
   | { type: 'newModelsAvailable'; message: string }
   /** Dismissible "new providers available" banner above the composer — mirrors the
    *  models banner but fires when a brand-new provider is merged in from the remote catalog. */
@@ -459,9 +457,6 @@ export type OutMessage =
   /** Answer to listBackgroundTasks/stopBackgroundTask — the viewed session's registry rows.
    *  `line` is the same one-line format /tasks prints; `status` drives the row's glyph. */
   | { type: 'backgroundTasks'; sessionId: string; tasks: Array<{ id: string; command: string; status: 'running' | 'exited' | 'killed' | 'idle-timeout'; startedAt: number; note?: string }> }
-  /** A pop-out window closed (attach, manual X, or host-side dispose) — every view un-collapses
-   *  its detached panes so the sidebar transcript comes back without a click. */
-  | { type: 'popOutClosed' }
   /** Live state of a first-class plan execution (see core/planRunner.ts). Posted after every
    *  step transition; `status: 'paused'` renders the Resume button in the webview. */
   | { type: 'planProgress'; sessionId: string; requestId: string; state: PlanRunState };

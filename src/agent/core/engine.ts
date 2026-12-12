@@ -525,6 +525,7 @@ export async function runTurn(_router: unknown, opts: AgentOpts): Promise<AgentR
       usageOut += info.outputTokens || 0;
       lastContextTokens = info.inputTokens || lastContextTokens;
       opts.usageSink?.({ inputTokens: info.inputTokens, outputTokens: info.outputTokens, contextTokens: info.inputTokens, model: info.model, pass: turnPass });
+      opts.onTokens?.(usageOut);
     },
   });
 
@@ -643,18 +644,42 @@ export async function runTurn(_router: unknown, opts: AgentOpts): Promise<AgentR
    *  which put it in front of step 1 (close-loop). Cleared at each pass start — a pass that ended
    *  has already folded its own. */
   const steeredForStep = new Map<number, ModelMessage[]>();
+  // Remake-consumed steers: delivered into the step already in flight at steer time (interrupt
+  // retry) — no later step acknowledges them structurally.
+  const remadeSteerSteps = new Set<number>();
+  let stepsStartedThisPass = 0;
+  /** Delivered-but-unconsumed steers (pass ended before their step) — captured in onEnd. */
+  let unconsumedSteer: ModelMessage[] = [];
+  /** Texts pulled back while their steer was pending — next prepareStep drops them. */
+  const cancelledSteer: string[] = [];
+  const cancelSteer = (text: string): void => { cancelledSteer.push(text); };
+  const userMsgText = (m: ModelMessage): string | undefined => {
+    if (m.role !== 'user') return undefined;
+    const c = (m as { content?: unknown }).content;
+    if (typeof c === 'string') return c;
+    if (Array.isArray(c)) return c.filter((p) => (p as { type?: string }).type === 'text').map((p) => (p as { text?: string }).text ?? '').join('');
+    return undefined;
+  };
   const steeredBefore = (step: StepResult<ToolSet>): ModelMessage[] => steeredForStep.get(step.stepNumber) ?? [];
   const steer = async (text: string): Promise<boolean> => {
     const s = steering;
     if (!s) return false;
-    const outcome = await s.steer(text);
+    // interrupt: remake a no-output call at once instead of waiting out TTFT (live repro
+    // 2026-12-12: steer sat queued through thinking). Running tools are never interrupted.
+    // Remake check uses the in-flight step at CALL time — the outcome resolves only after the
+    // retry's prepareStep has already bumped the counter.
+    const inFlightAtSteer = stepsStartedThisPass - 1;
+    const outcome = await s.steer(text, { interrupt: true });
     if (outcome.type !== 'delivered') return false;
     steeredForStep.set(outcome.stepNumber, [...(steeredForStep.get(outcome.stepNumber) ?? []), outcome.message]);
+    if (outcome.stepNumber === inFlightAtSteer) remadeSteerSteps.add(outcome.stepNumber);
     return true;
   };
   const runPass = (messages: ModelMessage[]) => {
     turnPass++;
     steeredForStep.clear();
+    remadeSteerSteps.clear();
+    stepsStartedThisPass = 0;
     // Per-PASS state, reset here so onChunk can close over it. Leaking it across passes fired
     // a second onRetractDraft for an already-retracted draft (exitPlanMode.e2e plan-gap case).
     narrationSinceToolCall = false;
@@ -694,6 +719,7 @@ export async function runTurn(_router: unknown, opts: AgentOpts): Promise<AgentR
       repairToolCall: repair,
       prepareStep: ({ messages, stepNumber }) => {
         stepStartAt.set(stepNumber, Date.now());
+        stepsStartedThisPass++;
         const profile = currentProfile();
         const offer = profile.contextWindow <= SMALL_WINDOW_MAX
           ? Object.keys(tools).filter((t) => !COORDINATION_TOOLS.includes(t))
@@ -714,7 +740,22 @@ export async function runTurn(_router: unknown, opts: AgentOpts): Promise<AgentR
         }
         const compaction = compactIfNeeded(aging.messages ?? messages, profile.pruneTarget);
         const stepMessages = compaction.messages ?? aging.messages;
-        const baseMessages: ModelMessage[] = stepMessages ?? messages;
+        let baseMessages: ModelMessage[] = stepMessages ?? messages;
+        // Pulled-back steers are dropped here; the SDK then resolves them not-delivered.
+        let filteredSteer = false;
+        if (cancelledSteer.length) {
+          const counts = new Map<string, number>();
+          for (const t of cancelledSteer) counts.set(t, (counts.get(t) ?? 0) + 1);
+          cancelledSteer.length = 0;
+          const before = baseMessages.length;
+          baseMessages = baseMessages.filter((m) => {
+            const tx = userMsgText(m);
+            const n = tx !== undefined ? counts.get(tx) ?? 0 : 0;
+            if (n > 0) { counts.set(tx as string, n - 1); return false; }
+            return true;
+          });
+          filteredSteer = baseMessages.length !== before;
+        }
         if (budgetWrapUp) {
           return {
             messages: [...baseMessages, { role: 'user' as const, content: BUDGET_WRAPUP }],
@@ -729,7 +770,7 @@ export async function runTurn(_router: unknown, opts: AgentOpts): Promise<AgentR
           };
         }
         return {
-          ...(stepMessages ? { messages: baseMessages } : {}),
+          ...(stepMessages || filteredSteer ? { messages: baseMessages } : {}),
           ...(forceAnswer ? { toolChoice: 'none' as const } : {}),
           // forcePlan's activeTools wins over the small-window offer: on this one step the turn
           // has to close, and every tool outside PLAN_CLOSERS is a way not to.
@@ -902,18 +943,24 @@ export async function runTurn(_router: unknown, opts: AgentOpts): Promise<AgentR
           : steeredAnswers.length > 1
             ? steeredAnswers.join('\n\n')
             : [...steps].reverse().find((s) => s.text?.trim())?.text ?? '';
+        const doneSteps = new Set(steps.map((s) => s.stepNumber));
+        const lastDone = steps.length ? Math.max(...doneSteps) : -1;
+        // Leftovers for the steer-leftover pass: delivered for a step that never ran, or into a
+        // remade final step (live repro 2026-12-12) — host already echoed them, don't drop.
+        const leftoverKeys = new Set([...steeredForStep.keys()].filter((n) => !doneSteps.has(n) || (n === lastDone && remadeSteerSteps.has(n))));
         outcome = {
           finishReason: fr,
           text: passText || outcome.text,
-          responseMessages: [...outcome.responseMessages, ...steps.flatMap((s) => [...steeredBefore(s), ...stepMessages(s)])],
+          responseMessages: [...outcome.responseMessages, ...steps.flatMap((s) => [...(leftoverKeys.has(s.stepNumber) ? [] : steeredBefore(s)), ...stepMessages(s)])],
         };
+        unconsumedSteer = [...leftoverKeys].flatMap((n) => steeredForStep.get(n) ?? []);
         steeredForStep.clear();
       },
     });
     // Announced only once the loop exists — a steer sent before that has nothing to take it.
     if (!steerAnnounced) {
       steerAnnounced = true;
-      opts.onSteerReady?.(steer);
+      opts.onSteerReady?.(steer, cancelSteer);
     }
     return result;
   };
@@ -1020,6 +1067,25 @@ export async function runTurn(_router: unknown, opts: AgentOpts): Promise<AgentR
       workMessages: [],
       changedFiles: [],
     };
+  }
+
+  // STEER LEFTOVER — pass ended with a steer the SDK called delivered but no step consumed
+  // (live repro 2026-12-12: steered bubble, no reply). One mechanical pass over
+  // responseMessages + the leftover user messages; pending-input delivery, not a recovery
+  // continuation — `continued` untouched, runs at most once.
+  if (unconsumedSteer.length && !interrupted && !askDismissed && !opts.abortSignal?.aborted) {
+    diagLog('engine.steerLeftover', `${unconsumedSteer.length} unconsumed steered message(s) at pass end — one delivery pass`);
+    const priorText = outcome.text;
+    const pendingSteer = unconsumedSteer;
+    unconsumedSteer = [];
+    try {
+      await runPass([...modelMessages, ...outcome.responseMessages, ...pendingSteer])
+        .consumeStream({ onError: passError('steerLeftover') })
+        .then(settleUnsettled, (e: unknown) => { settleUnsettled(); throw e; });
+    } catch {
+      // Keep pass-1 output; settleUnsettled folded what finished.
+    }
+    keepSummary(priorText);
   }
 
   // CONTINUATION NUDGE — ONE continuation when the turn ends without closing, on wire-level
@@ -1367,6 +1433,9 @@ export async function runTurn(_router: unknown, opts: AgentOpts): Promise<AgentR
       lintOutcome = run.ok === true ? 'passed' : run.ok === false ? 'failed' : undefined;
     }
   }
+
+  // Steer residue from a later pass: keep in history (next turn sees it), never drop silently.
+  if (unconsumedSteer.length) outcome.responseMessages.push(...unconsumedSteer);
 
   const workMessages = toChatMessages(outcome.responseMessages);
   // A turn cut by the step cap or by no-progress is NOT finished: `paused` shows the Continue

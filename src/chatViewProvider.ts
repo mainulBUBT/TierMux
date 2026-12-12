@@ -273,6 +273,9 @@ interface Session {
   /** The running turn's steering handle (AgentOpts.onSteerReady). Resolves false once no model loop
    *  is there to take a message, so a stale handle is harmless. See the sendMessage handler. */
   steer?: (text: string) => Promise<boolean>;
+  steerCancel?: (text: string) => void;
+  /** RequestIds whose steer is in flight — dequeue withdraws only those. */
+  pendingSteer?: Set<string>;
   /** Failed title picks so far this run — see titleDecision. */
   titleAttempts?: number;
   /** Set when the user manually renamed this session — suppresses auto-title overrides
@@ -507,16 +510,6 @@ function turnModelLabel(pinnedModel: string | undefined, reportedModel: string |
 /** If the response ends with a question or an invitation for input ("?", "Let me know which",
  *  "Which one would you prefer"), extract the last paragraph as the prompt text. */
 
-/** A pop-out window's state: its webview panel, boot readiness, pre-ready message queue,
- *  and — unlike the mirrored first cut — the session IT is viewing (independent of the
- *  sidebar's viewedSessionId). */
-interface PanelEntry {
-  panel: vscode.WebviewPanel;
-  ready: boolean;
-  queue: OutMessage[];
-  sessionId: string;
-}
-
 export class ChatViewProvider implements vscode.WebviewViewProvider {
   public static readonly viewType = 'tiermux.chat';
   private view?: vscode.WebviewView;
@@ -527,17 +520,10 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   private statusOf = new Map<string, SessionStatus>();
   private ready = false;
   private outQueue: OutMessage[] = [];
-  /** Pop-out windows (the detach button): INDEPENDENT clones of the sidebar webview — each
-   *  tracks its own viewed session, so detaching session A leaves the sidebar free on B.
-   *  `post()` broadcasts state to all views (the webview routes by sessionId); only
-   *  `switchSession` is targeted, because it rebuilds that view's transcript. */
-  private panels = new Map<string, PanelEntry>();
-  private panelSeq = 0;
   /** Per-dispatch view context: which session the SENDING webview is looking at. Every
-   *  `current()`/`viewedSessionId` read inside a message handler resolves through this, so a
-   *  pop-out's sendMessage acts on ITS session, not the sidebar's — with zero changes to the
-   *  ~50 existing call sites. Outside dispatch (run callbacks, toasts) the store is empty and
-   *  reads fall back to the sidebar's viewedSessionId. */
+   *  `current()`/`viewedSessionId` read inside a message handler resolves through this.
+   *  Outside dispatch (run callbacks, toasts) the store is empty and reads fall back to
+   *  the sidebar's viewedSessionId. */
   private viewAls = new AsyncLocalStorage<{ sessionId: string }>();
   /** Sessions whose task registry already has a UI push subscription (realtime badge). */
   private taskWatch = new Set<string>();
@@ -667,12 +653,10 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     return this.viewAls.getStore()?.sessionId ?? this.viewedSessionId;
   }
 
-  /** True when ANY view (sidebar or a pop-out) is looking at this session — the right gate
-   *  for "don't toast me about a session I'm watching". */
+  /** True when the sidebar is looking at this session — the gate for "don't toast me
+   *  about a session I'm watching". */
   private viewedAnywhere(sessionId: string): boolean {
-    if (sessionId === this.viewedSessionId) return true;
-    for (const e of this.panels.values()) if (e.sessionId === sessionId) return true;
-    return false;
+    return sessionId === this.viewedSessionId;
   }
 
   /** The session currently displayed in the webview. User-action entry points operate on it. */
@@ -816,22 +800,6 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   private post(msg: OutMessage): void {
     if (!this.view || !this.ready) this.outQueue.push(msg);
     else void this.view.webview.postMessage(msg);
-    for (const e of this.panels.values()) {
-      if (e.ready) void e.panel.webview.postMessage(msg);
-      else e.queue.push(msg);
-    }
-    // Each pop-out's title tracks ITS OWN viewed session (independent views).
-    if (msg.type === 'sessionTitle') {
-      for (const e of this.panels.values()) {
-        if (e.sessionId === msg.sessionId) e.panel.title = `TierMux — ${msg.title}`;
-      }
-    }
-  }
-
-  /** Post to exactly one webview — used for the pop-out's switchSession, the one message
-   *  that must NOT hit the other views (it would rebuild their transcript mid-scroll). */
-  private postTo(webview: vscode.Webview, msg: OutMessage): void {
-    void webview.postMessage(msg);
   }
 
   /** Post an ephemeral interactive card (approval/plan/askUser) AND cache it on the session,
@@ -1026,25 +994,20 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       && s.pendingAskUser.size === 0;
   }
 
-  /** `src` = the pop-out entry whose webview sent this, undefined = the sidebar. Each view
-   *  tracks its own viewed session; only the sender's view switches. */
-  newChat(src?: PanelEntry): void {
+  newChat(): void {
     // An untouched session IS the new chat: re-viewing it instead of creating another one
     // stops the + / New chat path from stacking an empty session per click.
     const cur = this.current();
     if (ChatViewProvider.isEmptySession(cur)) {
-      this.postToView(src, { type: 'switchSession', sessionId: cur.id, messages: [] });
+      this.postToView({ type: 'switchSession', sessionId: cur.id, messages: [] });
       this.post({ type: 'busy', sessionId: cur.id, busy: false });
       void this.sendConfig();
       return;
     }
 
     const s = this.createSession();
-    if (src) src.sessionId = s.id;
-    else {
-      this.viewedSessionId = s.id;
-      void this.deps.workspaceState.update(CURRENT_KEY, s.id);
-    }
+    this.viewedSessionId = s.id;
+    void this.deps.workspaceState.update(CURRENT_KEY, s.id);
     // A real new session orphans every OTHER still-empty one — drop them so the in-memory
     // list never accumulates one empty chat per historic + press (empty sessions were never
     // persisted, so this loses nothing).
@@ -1055,18 +1018,16 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       }
     }
     this.postSessionList();
-    this.postToView(src, { type: 'switchSession', sessionId: s.id, messages: [] });
+    this.postToView({ type: 'switchSession', sessionId: s.id, messages: [] });
     this.post({ type: 'busy', sessionId: s.id, busy: false }); // reset the composer if a run was in flight
     void this.sendConfig();
-    if (!src) this.updateViewTitle();
+    this.updateViewTitle();
   }
 
-  /** Post to exactly one view — the sidebar's webview when `src` is undefined, else the
-   *  pop-out's. Used for switchSession/newChat replies that must not rebuild the OTHER
-   *  view's transcript. */
-  private postToView(src: PanelEntry | undefined, msg: OutMessage): void {
-    const wv = src ? src.panel.webview : this.view?.webview;
-    if (wv) this.postTo(wv, msg);
+  /** Post switchSession/newChat replies to the sidebar webview only (never queued behind
+   *  `ready` — the transcript must land even if config is still coming). */
+  private postToView(msg: OutMessage): void {
+    if (this.view) void this.view.webview.postMessage(msg);
   }
 
   /** Re-push config to the webview (e.g. after an external settings change). */
@@ -1130,27 +1091,21 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     this.persist(s.id); // saves + pushes the new title to chrome and webview header
   }
 
-  /** Switch the viewed session FOR ONE VIEW (`src` undefined = sidebar). Does NOT cancel
-   *  the session we're leaving — its run keeps going. Other views keep their own session. */
-  openSession(id: string, src?: PanelEntry): void {
+  /** Switch the viewed session. Does NOT cancel the session we're leaving — its run
+   *  keeps going in the background. */
+  openSession(id: string): void {
     const s = this.sessions.get(id);
-    if (!s) return;
-    if (src) {
-      if (id === src.sessionId) return;
-      src.sessionId = id;
-    } else {
-      if (id === this.viewedSessionId) return;
-      this.viewedSessionId = id;
-      void this.deps.workspaceState.update(CURRENT_KEY, id);
-    }
+    if (!s || id === this.viewedSessionId) return;
+    this.viewedSessionId = id;
+    void this.deps.workspaceState.update(CURRENT_KEY, id);
     this.postSessionList();
-    this.postToView(src, { type: 'switchSession', sessionId: id, messages: s.transcript });
+    this.postToView({ type: 'switchSession', sessionId: id, messages: s.transcript });
     this.post({ type: 'busy', sessionId: id, busy: !!s.activeRequestId });
 
     this.postLiveRunState(s);
     this.postCheckpoints(s);
     void this.sendConfig();
-    if (!src) this.updateViewTitle();
+    this.updateViewTitle();
   }
 
   /** Re-send the viewed session's live UI state (a running turn's start/step/todos, pending
@@ -1192,58 +1147,34 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     this.statusOf.delete(id);
     this.store.remove(id);
     this.taskWatch.delete(id); // its registry died with killSessionTasks above
-    // EVERY view watching the deleted session must move — the sidebar and any pop-outs.
-    const watchers: Array<PanelEntry | undefined> = [];
-    if (this.viewedSessionId === id) watchers.push(undefined);
-    for (const e of this.panels.values()) if (e.sessionId === id) watchers.push(e);
-    if (watchers.length) {
+    // The sidebar must move off the deleted session.
+    if (this.viewedSessionId === id) {
       const nextId = this.store.ids().find((x) => this.sessions.has(x));
-      if (nextId) for (const w of watchers) this.openSession(nextId, w);
+      if (nextId) this.openSession(nextId);
       else {
-        // No sessions left: create one and point every watcher at it (newChat's GC already
-        // ran implicitly — nothing else is empty-and-orphaned worth a second pass).
         const s = this.createSession();
-        for (const w of watchers) {
-          if (w) w.sessionId = s.id; else { this.viewedSessionId = s.id; void this.deps.workspaceState.update(CURRENT_KEY, s.id); }
-          this.postToView(w, { type: 'switchSession', sessionId: s.id, messages: [] });
-          this.post({ type: 'busy', sessionId: s.id, busy: false });
-        }
+        this.viewedSessionId = s.id;
+        void this.deps.workspaceState.update(CURRENT_KEY, s.id);
+        this.postToView({ type: 'switchSession', sessionId: s.id, messages: [] });
+        this.post({ type: 'busy', sessionId: s.id, busy: false });
         this.postSessionList();
         void this.sendConfig();
-        if (watchers.includes(undefined)) this.updateViewTitle();
+        this.updateViewTitle();
       }
     }
     this.postSessionList();
   }
 
-  private async onMessage(m: InMessage, popout?: PanelEntry): Promise<void> {
-    // Snapshot the SENDER's viewed session for this whole dispatch: every current()/
-    // viewedId() read below resolves to the view that sent the message, so a pop-out's
-    // actions land on its own session. Interleaved dispatches each keep their snapshot.
-    const sessionId = popout ? popout.sessionId : this.viewedSessionId;
-    return this.viewAls.run({ sessionId }, () => this.dispatch(m, popout));
+
+  private async onMessage(m: InMessage): Promise<void> {
+    // Snapshot the viewed session for this whole dispatch: every current()/viewedId()
+    // read below resolves to it, so interleaved dispatches each keep their snapshot.
+    return this.viewAls.run({ sessionId: this.viewedSessionId }, () => this.dispatch(m));
   }
 
-  private async dispatch(m: InMessage, popout?: PanelEntry): Promise<void> {
+  private async dispatch(m: InMessage): Promise<void> {
     switch (m.type) {
       case 'ready': {
-        if (popout) {
-          // A pop-out window booted: catch it up exactly like the sidebar's ready flow, but
-          // deliver switchSession to THIS webview only — broadcasting it would rebuild the
-          // sidebar's transcript (scroll loss) for no reason. Everything else is ordinary
-          // broadcast state the panel receives because ready=true now.
-          popout.ready = true;
-          for (const q of popout.queue.splice(0)) this.postTo(popout.panel.webview, q);
-          const ps = this.current();
-          this.postSessionList();
-          this.postTo(popout.panel.webview, { type: 'switchSession', sessionId: ps.id, messages: ps.transcript });
-          this.post({ type: 'busy', sessionId: ps.id, busy: !!ps.activeRequestId });
-          this.postLiveRunState(ps);
-          this.postCheckpoints(ps);
-          await this.sendConfig();
-          void this.fetchAnnouncements();
-          break;
-        }
         this.ready = true;
         this.flushQueue();
         // Transcript first — it is all in memory. The config (secret reads, MCP) follows; the
@@ -1261,7 +1192,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         break;
       }
       case 'switchSession':
-        this.openSession(m.sessionId, popout);
+        this.openSession(m.sessionId);
         break;
       case 'requestConfig':
         await this.sendConfig();
@@ -1272,48 +1203,6 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       case 'stopBackgroundTask':
         taskRegistryFor(this.current().id).stop(m.taskId, 'the /tasks popover');
         this.postBackgroundTasks(this.current().id);
-        break;
-      case 'popOut': {
-        // One pop-out at a time — reveal it if open. It opens on the SENDER's viewed session
-        // (the detach button only shows for the viewed+running pane, so that's the busy one).
-        const existing = this.panels.values().next().value;
-        if (existing) { existing.panel.reveal(); break; }
-        const panel = vscode.window.createWebviewPanel(
-          ChatViewProvider.viewType,
-          'TierMux',
-          vscode.ViewColumn.Active,
-          {
-            enableScripts: true,
-            localResourceRoots: [vscode.Uri.joinPath(this.extensionUri, 'media')],
-            retainContextWhenHidden: true, // the run keeps going while the tab is hidden
-          },
-        );
-        const wanted = m.sessionId && this.sessions.has(m.sessionId) ? m.sessionId : this.viewedId();
-        const entry: PanelEntry = { panel, ready: false, queue: [], sessionId: wanted };
-        const id = `popout-${++this.panelSeq}`;
-        this.panels.set(id, entry);
-        panel.webview.html = this.getHtml(panel.webview, true);
-        panel.webview.onDidReceiveMessage((mm: InMessage) => {
-          this.onMessage(mm, entry).catch((e) => {
-            console.error('[tiermux] pop-out onMessage failed', mm.type, e);
-            const s = this.sessions.get(entry.sessionId) ?? this.current();
-            this.post({ type: 'busy', sessionId: s.id, busy: false });
-            this.post({ type: 'error', sessionId: s.id, message: e instanceof Error ? e.message : String(e) });
-          });
-        });
-        panel.onDidDispose(() => {
-          this.panels.delete(id);
-          // Attach happened somewhere (pop-out's own button, the card, or the tab's X) — every
-          // remaining view un-collapses its detached panes. Idempotent: setPaneDetached no-ops
-          // on panes that aren't detached.
-          this.post({ type: 'popOutClosed' });
-        });
-        break;
-      }
-      case 'closePopOut':
-        // Attach: the detached window goes away; the sidebar pane un-collapses webview-side.
-        for (const e of this.panels.values()) e.panel.dispose();
-        this.panels.clear();
         break;
       case 'getAnnouncements':
         void this.fetchAnnouncements();
@@ -1343,20 +1232,43 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         const target = this.current();
         // Steering (2026-11-24): a plain message that arrives while the turn is still running joins
         // the model's input at its NEXT step boundary, instead of waiting for the whole turn (an
-        // agent turn can run for minutes). A slash command, an attachment or a mode change is a
-        // new request and queues as before (session/steer.ts decides). So does anything the loop
-        // cannot take — the handle resolves false once no model loop is running.
+        // agent turn can run for minutes). A slash command, an attachment or a mode change is a new
+        // request and queues as before (session/steer.ts decides). So does anything the loop cannot
+        // take — the handle resolves false once no model loop is running.
+        // Never awaited: the steer promise resolves only at delivery (next step boundary, minutes
+        // during a tool run), which left the bubble stuck "queued" (live repro 2026-12-12). Park it
+        // in queuedSends at once (cancel/drain already handle those); the steered echo lands only on
+        // confirmed delivery — agent verifiably received it — and not-delivered just stays queued.
         if (target.activeRequestId && shouldSteer({
           canSteer: !!target.steer, text: m.text, attachments: m.attachments?.length ?? 0,
           runningMode: target.lastMode, sentMode: m.mode,
-        }) && await target.steer!(m.text)) {
-          this.post({ type: 'userEcho', sessionId: target.id, requestId: m.requestId, text: m.text, steered: true });
-          // Keep it in the visible transcript too (review 2026-11-25, finding 2): userEcho alone
-          // loses the bubble on a session switch or reload while the reply that references it
-          // stays. historyLen is left unset on purpose — the message lands in s.history via
-          // workMessages at turn end, and reverting to this entry rebuilds history honestly.
-          target.transcript.push({ role: 'user', text: m.text, requestId: m.requestId, ts: Date.now() });
-          this.persist(target.id);
+        })) {
+          (target.queuedSends ??= []).push(m);
+          (target.pendingSteer ??= new Set()).add(m.requestId);
+          this.post({ type: 'queuedMessage', sessionId: target.id, requestId: m.requestId, state: 'steering' });
+          void target.steer!(m.text).then((delivered) => {
+            target.pendingSteer?.delete(m.requestId);
+            if (!this.sessions.has(target.id)) return;
+            const i = (target.queuedSends ?? []).findIndex((q) => q.requestId === m.requestId);
+            if (!delivered) {
+              if (i >= 0) this.post({ type: 'queuedMessage', sessionId: target.id, requestId: m.requestId, state: 'queued' });
+              return;
+            }
+            if (i < 0) return; // already drained as its own turn; handleSend echoed it
+            target.queuedSends!.splice(i, 1);
+            this.post({ type: 'userEcho', sessionId: target.id, requestId: m.requestId, text: m.text, steered: true });
+            // Keep it in the visible transcript too (review 2026-11-25, finding 2): userEcho alone
+            // loses the bubble on a session switch or reload while the reply that references it
+            // stays. historyLen is left unset on purpose — the message lands in s.history via
+            // workMessages at turn end, and reverting to this entry rebuilds history honestly.
+            target.transcript.push({ role: 'user', text: m.text, requestId: m.requestId, ts: Date.now() });
+            this.persist(target.id);
+          }).catch(() => {
+            target.pendingSteer?.delete(m.requestId);
+            if (this.sessions.has(target.id) && (target.queuedSends ?? []).some((q) => q.requestId === m.requestId)) {
+              this.post({ type: 'queuedMessage', sessionId: target.id, requestId: m.requestId, state: 'queued' });
+            }
+          });
           break;
         }
         if (target.activeRequestId || target.queuedSends?.length) {
@@ -1367,6 +1279,17 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         // Sent as queued, but the turn ended before it arrived: it still needs its bubble.
         if (m.queued) this.post({ type: 'userEcho', sessionId: target.id, requestId: m.requestId, text: m.text });
         await this.handleSend(m);
+        break;
+      }
+      case 'dequeue': {
+        // Chip pull-back: drop the queued/steering send; withdraw a pending steer engine-side.
+        const t = this.sessions.get(m.sessionId ?? this.viewedId());
+        const i = (t?.queuedSends ?? []).findIndex((q) => q.requestId === m.requestId);
+        if (t && i >= 0) {
+          const item = t.queuedSends![i];
+          t.queuedSends!.splice(i, 1);
+          if (t.pendingSteer?.delete(m.requestId)) t.steerCancel?.(item.text);
+        }
         break;
       }
       case 'approvePlan':
@@ -1658,7 +1581,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         if (m.enabled) this.releaseAutoApprovableAsks();
         break;
       case 'newChat':
-        this.newChat(popout);
+        this.newChat();
         break;
 
       case 'addCustomEndpoint': {
@@ -3204,6 +3127,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     const executingRequestId = s.activeRequestId;
     for (const q of s.queuedSends ?? []) this.post({ type: 'queuedMessage', sessionId: s.id, requestId: q.requestId, state: 'dropped' });
     s.queuedSends = [];
+    s.pendingSteer?.clear();
     s.cancel?.cancel();
     s.activeRequestId = undefined; // invalidates the run's liveness guard (isActiveRun)
     // The run's own finally is skipped by that guard, so a stopped turn must not be left
@@ -3517,7 +3441,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         this.post({ type: 'toolStatus', sessionId: s.id, requestId, toolCallId: reasoningId(), name: 'reasoning', args: undefined, state: 'running', detail: reasoningText });
       },
       onStep: (phase, label) => { if (!live()) return; s.lastStepLabel = label; this.post({ type: 'agentStep', sessionId: s.id, requestId, phase: phase as 'thinking' | 'synthesizing' | 'done', label }); },
-      onSteerReady: (steer) => { s.steer = live() ? steer : undefined; },
+      onSteerReady: (steer, cancelSteer) => { s.steer = live() ? steer : undefined; s.steerCancel = live() ? cancelSteer : undefined; },
+      onTokens: (tokens) => { if (live()) this.post({ type: 'turnTokens', sessionId: s.id, tokens }); },
       onTodos: (todos) => {
         if (!live()) return;
         s.lastTodos = todos;
@@ -3957,7 +3882,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     this.commitTitle(s, decision.title ?? deriveTitleFrom(messageText));
   }
 
-   private getHtml(webview: vscode.Webview, popout = false): string {
+   private getHtml(webview: vscode.Webview): string {
     const nonce = getNonce();
     // Chromium's on-disk cache survives Extension Development Host restarts and can serve stale
     // bytes for an unchanged asWebviewUri() URL; the file's mtime as a query string busts it.
@@ -3989,7 +3914,6 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   <meta charset="UTF-8" />
   <meta http-equiv="Content-Security-Policy" content="${csp}" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <script nonce="${nonce}">window.__TIERMUX_POPOUT__ = ${popout ? 'true' : 'false'};</script>
   <link href="${uri('vendor/highlight.css')}" rel="stylesheet" nonce="${nonce}" />
   <link href="${uri('vendor/diff2html.min.css')}" rel="stylesheet" nonce="${nonce}" />
   <link href="${uri('styles/fonts.css')}" rel="stylesheet" nonce="${nonce}" />

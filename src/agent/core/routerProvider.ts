@@ -15,7 +15,7 @@ import type {
 import type { ChatMessage, ChatCompletionChunk, ChatToolChoice, ChatToolDefinition, ReasoningEffort, Platform } from '../../shared/types';
 import { platformFlattensContent, resolveProvider } from '../../providers';
 import { ProviderHttpError } from '../../providers/base';
-import { selectModel, setModelSources, soonestRecoveryMs, getApiKeysFor, recordOutcome, recordRequest, noteModelFailure, noteQuotaHeaders, noteRetryAfter, isModelUnavailable, isFreeTierRefusal, noteFreeTierExhausted, rationaleForServed, isInCooldown, findCatalogModel, type ModelSources, type SelectionRationale } from '../../router/picker';
+import { selectModel, setModelSources, soonestRecoveryMs, getApiKeysFor, recordOutcome, recordRequest, recordLatency, noteModelFailure, noteQuotaHeaders, noteRetryAfter, isModelUnavailable, isFreeTierRefusal, noteFreeTierExhausted, rationaleForServed, isInCooldown, findCatalogModel, type ModelSources, type SelectionRationale } from '../../router/picker';
 import { estimateMessagesTokens, estimateTokens } from '../budget';
 import { ThinkStripper, stripThinkTags, reasoningFromDelta } from '../../util/thinkTags';
 import { adoptInlineToolCalls, foldNamelessToolCalls, sanitizeToolName } from '../toolArgs';
@@ -1308,6 +1308,10 @@ function createPickerProvider(providerOpts: RouterProviderOptions): LanguageMode
                   if (firstChunkAt === undefined) {
                     firstChunkAt = Date.now();
                     diagLog('rp.ttft', `${c.platform}::${c.modelId} first chunk after ${firstChunkAt - candidateStart}ms`);
+                    // Local TTFT telemetry: the picker reads this EWMA as a tiebreak among
+                    // otherwise-equal tail peers (latencyTracker.ts) — measured speed only
+                    // ever orders peers the deterministic keys already tied.
+                    recordLatency(c.platform, c.modelId, firstChunkAt - candidateStart);
                   }
                   if (headersTimer) clearTimeout(headersTimer);
                   // Mid-stream stall gate: once armed, EVERY chunk re-arms it — a heartbeat proves

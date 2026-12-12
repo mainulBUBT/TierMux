@@ -27,6 +27,8 @@ export interface MockResponse {
   error?: Error;
   /** Emit `text` (if any), then stall until the abort signal fires. */
   hang?: boolean;
+  /** Emit stream-start, then park before any output chunk until aborted (TTFT window). */
+  hold?: boolean;
   /** Override the text-only finish reason (default 'stop'). 'length' scripts an output-budget
    *  cut mid-generation — drives the engine's length-continuation guard (engine.ts).
    *  'interrupted' scripts a stream that ended WITHOUT a completion signal (ai >= 7.0.149): the
@@ -51,10 +53,13 @@ export interface ScriptedModel extends LanguageModelV4 {
    *  offered, and the toolChoice it was sent — the last one lets a scenario assert that the
    *  engine FORCED a specific tool for that call (plan-gap continuation, engine.ts). */
   readonly calls: Array<{ messages: unknown[]; tools: string[]; toolChoice?: unknown }>;
+  /** True while a `hold` response is parked before its first output chunk. */
+  readonly held: boolean;
 }
 
 export function createMockModel(script: MockResponse[], label = 'mock'): ScriptedModel {
   let cursor = 0;
+  let heldFlag = false;
   const calls: ScriptedModel['calls'] = [];
   const next = (): MockResponse => {
     if (cursor >= script.length) throw new Error(`[${label}] script exhausted after ${script.length} responses`);
@@ -87,6 +92,7 @@ export function createMockModel(script: MockResponse[], label = 'mock'): Scripte
     modelId: label,
     supportedUrls: {},
     calls,
+    get held() { return heldFlag; },
 
     async doGenerate(options: LanguageModelV4CallOptions): Promise<LanguageModelV4GenerateResult> {
       calls.push({ messages: options.prompt, tools: (options.tools ?? []).map((t) => t.name), toolChoice: options.toolChoice });
@@ -129,6 +135,18 @@ export function createMockModel(script: MockResponse[], label = 'mock'): Scripte
       }
 
       controller.enqueue({ type: 'stream-start', warnings: [] });
+      if (step.hold) {
+        heldFlag = true;
+        const signal = options.abortSignal;
+        await new Promise<void>((resolve) => {
+          signal?.addEventListener('abort', () => resolve(), { once: true });
+        });
+        heldFlag = false;
+        if (signal?.aborted) {
+          controller.error(new DOMException('Aborted', 'AbortError'));
+          return { stream };
+        }
+      }
       const textId = 'text-0';
       const tcs = step.toolCalls ?? [];
 
