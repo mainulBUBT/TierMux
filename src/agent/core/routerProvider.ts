@@ -476,9 +476,14 @@ export function toRouterMessages(prompt: LanguageModelV4CallOptions['prompt']): 
   return msgs;
 }
 
-/** `inputExamples` folded into the description — the OpenAI-shaped wire has no field for them. */
+/** `inputExamples` folded into the description — the OpenAI-shaped wire has no field for them.
+ *  Folded examples ride EVERY step of a turn, so the fold is capped at 2 (2026-12-13 free-lane
+ *  prefill diet): the first two carry the call shape a weak model mimics; the rest mostly
+ *  restate modes the description prose already names, and on TPM-limited free gateways each
+ *  resent line is rate-limit budget burned 15–25× per turn. */
+const MAX_FOLDED_EXAMPLES = 2;
 function describeWithExamples(t: LanguageModelV4FunctionTool): string | undefined {
-  const examples = t.inputExamples ?? [];
+  const examples = (t.inputExamples ?? []).slice(0, MAX_FOLDED_EXAMPLES);
   if (examples.length === 0) return t.description;
   const lines = examples.map((e) => JSON.stringify(e.input)).join('\n');
   return `${t.description ?? ''}\n\nInput examples:\n${lines}`.trim();

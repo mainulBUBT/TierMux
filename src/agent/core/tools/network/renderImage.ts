@@ -118,8 +118,8 @@ export function createRenderImageTool(bindings: RenderImageBindings = {}) {
       + 'The result lists layout problems (overflow, text cut off, broken images/fonts) — fix them and '
       + 'render again. Not for photos: those need an image model.',
     inputExamples: [
-      { input: { out: 'assets/og-image.png', width: 1200, height: 630, html: '<div style="width:1200px;height:630px;display:grid;place-items:center;background:#0f172a;color:#fff;font:700 72px system-ui">Ship faster</div>' } },
-      { input: { out: 'docs/diagram.png', width: 800, height: 400, svg: '<svg viewBox="0 0 800 400" xmlns="http://www.w3.org/2000/svg"><rect width="800" height="400" fill="#fff"/></svg>' } },
+      { input: { out: 'assets/og-image.png', width: 1200, height: 630, html: '<div style="display:grid;place-items:center;height:100vh;background:#0f172a;color:#fff;font:700 72px system-ui">Ship faster</div>' } },
+      { input: { out: 'docs/diagram.png', width: 800, height: 400, svg: '<svg viewBox="0 0 800 400"><rect width="800" height="400" fill="#fff"/></svg>' } },
       { input: { out: 'assets/banner.png', file: 'design/banner.html', width: 1500, height: 500 } },
     ],
     inputSchema: z.object({
