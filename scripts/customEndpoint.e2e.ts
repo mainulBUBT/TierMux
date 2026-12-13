@@ -3,8 +3,9 @@
  * endpoints, so a pinned one failed with "could not run" and no request left the machine.
  * Run: npm run test:e2e:custom-endpoint */
 import * as http from 'node:http';
-import { createRouterProvider } from '../src/agent/core/routerProvider';
+import { createRouterProvider, isFailoverWorthy } from '../src/agent/core/routerProvider';
 import { setModelSources } from '../src/router/picker';
+import { enrichFetchError, ProviderHttpError } from '../src/providers/base';
 
 let bad = 0;
 const ok = (n: string, c: boolean, d = '') => { console.log(`${c ? 'PASS' : 'FAIL'}  ${n}${d ? `   (${d.slice(0, 240)})` : ''}`); if (!c) bad++; };
@@ -64,6 +65,23 @@ server.listen(0, async () => {
 
   const gone = await turn({ pinnedModel: 'custom::c_gone::my-model' });
   ok('a removed endpoint fails with a reason', !gone.text && gone.error.length > 0 && hits.length === 0, JSON.stringify(gone));
+
+  // A bare undici "fetch failed" must carry its cause by the time it reaches the user: the
+  // cause (ENOTFOUND/ECONNREFUSED/UND_ERR_SOCKET) is what distinguishes a dead endpoint from a
+  // broken resolver in the host. Live repro 2026-12-13: a custom endpoint in Devin died twice
+  // with a bare "fetch failed" while the identical request succeeded everywhere else.
+  const dnsCause = Object.assign(new Error('getaddrinfo ENOTFOUND inference.freepi.ai'), { code: 'ENOTFOUND' });
+  const enriched = enrichFetchError(Object.assign(new TypeError('fetch failed'), { cause: dnsCause })) as Error;
+  ok('a fetch failure names its cause', /fetch failed \(getaddrinfo ENOTFOUND inference\.freepi\.ai\)/.test(enriched.message), enriched.message);
+  ok('the enriched message still classifies as failover-worthy', isFailoverWorthy(enriched));
+  ok('enriching is idempotent', (enrichFetchError(enriched) as Error).message === enriched.message);
+  const httpErr = new ProviderHttpError('Free PI API error 500: boom', 500);
+  ok('an HTTP error passes through untouched', enrichFetchError(httpErr) === httpErr);
+  const plain = new Error('boom');
+  ok('a cause-less error passes through untouched', enrichFetchError(plain) === plain);
+  const sockCause = Object.assign(new Error('other side closed'), { code: 'UND_ERR_SOCKET' });
+  const sockEnriched = enrichFetchError(Object.assign(new TypeError('terminated'), { cause: sockCause })) as Error;
+  ok('a socket drop names code and message', sockEnriched.message === 'terminated (UND_ERR_SOCKET: other side closed)', sockEnriched.message);
 
   console.log(bad === 0 ? '\nCustom endpoints hold.' : `\n${bad} FAILED`);
   process.exit(bad === 0 ? 0 : 1);

@@ -30,6 +30,40 @@ export function providerHttpError(res: Response, message: string): ProviderHttpE
   return new ProviderHttpError(message, res.status, parseRetryAfterMs(res.headers?.get('retry-after')));
 }
 
+/** Undici hides WHY a fetch failed in `cause` — the surface message is a bare "fetch failed"
+ *  while the cause carries ENOTFOUND / ECONNREFUSED / UND_ERR_SOCKET. Fold the cause into the
+ *  message so the turn error (and every attempt log built from it) names the actual failure:
+ *  DNS broken in this host vs endpoint down vs connection reset are different fixes. Live repro
+ *  2026-12-13: a custom endpoint in Devin died twice with a bare "fetch failed" in agent mode
+ *  while the identical request succeeded from Node, Electron-as-Node and a fresh Devin
+ *  extension host — the dropped cause (connect/DNS-class, milliseconds-fast, both retries) was
+ *  the only evidence. Idempotent; ProviderHttpError (already human-worded) passes through, and
+ *  the cause chain is preserved so isConnectionDrop still sees the code. */
+export function enrichFetchError(e: unknown): unknown {
+  if (!(e instanceof Error) || e instanceof ProviderHttpError) return e;
+  const detail = fetchCauseDetail(e);
+  if (!detail || e.message.includes(detail)) return e;
+  const wrapped = new Error(`${e.message} (${detail})`, { cause: (e as { cause?: unknown }).cause ?? e });
+  wrapped.name = e.name;
+  return wrapped;
+}
+
+/** First coded/message-bearing cause in the chain, rendered compactly: the message when it
+ *  already carries the code plus more ("getaddrinfo ENOTFOUND host"), else "CODE: message". */
+function fetchCauseDetail(e: Error): string | undefined {
+  let cause = (e as { cause?: unknown }).cause;
+  for (let depth = 0; cause != null && depth < 4; depth++) {
+    const c = cause as { code?: unknown; message?: unknown; cause?: unknown };
+    const code = typeof c.code === 'string' && c.code ? c.code : undefined;
+    const msg = typeof c.message === 'string' && c.message.trim() ? c.message.trim() : undefined;
+    if (code && msg && !msg.includes(code)) return `${code}: ${msg}`;
+    if (msg) return msg;
+    if (code) return code;
+    cause = c.cause;
+  }
+  return undefined;
+}
+
 /** The upstream failure a gateway smuggled INTO a 200 stream, if any. Live repro 2026-09-24,
  *  opencode/nemotron-3-ultra-free:
  *    data: {"error":{"type":"server_error","message":"Streaming response failed: [503]
@@ -97,7 +131,7 @@ export abstract class BaseProvider {
       if (timeout !== undefined && controller.signal.aborted) {
         throw new ProviderHttpError(`${this.name} request timed out after ${timeoutMs}ms`, 408);
       }
-      throw e;
+      throw enrichFetchError(e);
     } finally {
       if (timeout !== undefined) clearTimeout(timeout);
     }
@@ -207,6 +241,10 @@ export abstract class BaseProvider {
       // No [DONE] terminator: the connection simply closed. With a finish_reason already seen that
       // is harmless; without one the reply was cut (routerProvider reports 'interrupted').
       return 'eof';
+    } catch (e) {
+      // A reader failure surfaces the same bare undici message as a connect failure — enrich it
+      // the same way (ProviderHttpError frame errors pass through untouched).
+      throw enrichFetchError(e);
     } finally {
       diagLog('sse.summary', `content-type=${ctype} parsedChunks=${chunkCount} (0 chunks ⇒ instant-empty bug)`);
       reader.cancel().catch(() => { /* upstream already gone */ });
