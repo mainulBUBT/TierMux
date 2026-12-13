@@ -126,10 +126,50 @@ export function createGlobTool() {
   });
 }
 
+/** One ripgrep run: capped output, timeout, exit-2-with-matches tolerated (shared by grep + codeIntel fallback). */
+export async function runRipgrep(rgArgs: string[], cwd: string, signal?: AbortSignal): Promise<{ text: string; capped: boolean }> {
+  return new Promise<{ text: string; capped: boolean }>((resolve, reject) => {
+    let buf = '';
+    let err = '';
+    let capped = false;
+    let settled = false;
+    const child = spawn(rgPath, rgArgs, { cwd, signal });
+    const done = (fn: () => void) => { if (!settled) { settled = true; clearTimeout(timer); fn(); } };
+    const timer = setTimeout(() => {
+      child.kill();
+      done(() => reject(new Error(`grep timed out after ${GREP_TIMEOUT_MS}ms.`)));
+    }, GREP_TIMEOUT_MS);
+    child.stdout.on('data', (d: Buffer) => {
+      if (capped) return;
+      buf += d.toString();
+      // Stop rg the moment the cap is reached. Before this it kept scanning the whole
+      // tree with its output discarded, until it finished or the 15s timer fired — and
+      // the timer REJECTED, throwing away the 20KB already in hand. `context` made that
+      // ~21x more likely (200 matches × 21 lines fills the cap inside one file).
+      if (buf.length >= GREP_MAX_OUTPUT) {
+        capped = true;
+        buf = buf.slice(0, GREP_MAX_OUTPUT);
+        child.kill();
+      }
+    });
+    child.stderr.on('data', (d: Buffer) => { if (err.length < GREP_MAX_OUTPUT) err += d.toString(); });
+    child.on('error', (e) => done(() => reject(e)));
+    child.on('close', (code) => done(() => {
+      // A capped run was killed by us: the buffer IS the result. Otherwise rg's exit
+      // codes are 0 = matches, 1 = none, 2 = SOME path errored — and 2 arrives with the
+      // matches it did find still on stdout (one chmod-000 dir, a dangling symlink, a
+      // root-owned cache). Only an EMPTY buffer with a non-1 exit is a failure.
+      if (capped || buf) { resolve({ text: buf, capped }); return; }
+      if (code === 1 || code === 0) { resolve({ text: '', capped: false }); return; }
+      reject(new Error(err.trim() || `ripgrep exited with code ${code}`));
+    }));
+  });
+}
+
 export function createGrepTool(runAbort?: AbortSignal) {
   return tool({
     description:
-      'Search file contents in the workspace for a regex pattern (ripgrep-backed). '
+      'Search file contents in the workspace for a regex pattern (ripgrep-backed; pass fixedString:true for a literal string — dots, brackets and operators then match themselves). '
       + 'Checking several terms for the same thing? Combine them with regex alternation in ONE call '
       + '(`termA|termB|termC`) instead of calling grep once per term — one call per term costs one '
       + 'full round-trip each. Results are `path:line:text` per match; with `context`, surrounding '
@@ -143,6 +183,7 @@ export function createGrepTool(runAbort?: AbortSignal) {
       { input: { pattern: 'function resetSession', path: 'src', glob: '*.ts', context: 3 } },
       { input: { pattern: 'wallet', ignoreCase: true, filesOnly: true } },
       { input: { pattern: 'sessionTimeout|resetSession|SESSION_TTL', filesOnly: true } },
+      { input: { pattern: 'arr[0].value', fixedString: true } },
     ],
     inputSchema: z.object({
       pattern: z.string().describe('Regex pattern to search for.'),
@@ -153,11 +194,12 @@ export function createGrepTool(runAbort?: AbortSignal) {
       filesOnly: z.boolean().optional()
         .describe('Return only the paths of files that contain a match, one per line — no line numbers, no matched text. Far smaller output when the question is "where is X used?".'),
       ignoreCase: z.boolean().optional().describe('Case-insensitive match.'),
+      fixedString: z.boolean().optional().describe('Treat `pattern` as literal text, not a regex (ripgrep -F). Use for code fragments containing ., [, *, (, }, etc. — as a regex they silently match the wrong text.'),
       includeIgnored: z.boolean().optional()
         .describe('Also search .gitignore\'d and hidden files (off by default; node_modules and .git stay excluded). Use with a narrow `path` or `glob` — the search scope is much larger.'),
     }),
     execute: async (
-      { pattern, path: rel, glob, context, filesOnly, ignoreCase, includeIgnored },
+      { pattern, path: rel, glob, context, filesOnly, ignoreCase, fixedString, includeIgnored },
       options: { abortSignal?: AbortSignal } = {},
     ): Promise<string | { error: string }> => {
       try {
@@ -179,6 +221,7 @@ export function createGrepTool(runAbort?: AbortSignal) {
           rgArgs.push('--line-number', '-m', '200');
           if (context) rgArgs.push('--context', String(context));
         }
+        if (fixedString) rgArgs.push('--fixed-strings');
         if (ignoreCase) rgArgs.push('--ignore-case');
         if (glob) rgArgs.push('--glob', glob);
         // Opt-in only: --no-ignore drops EVERY ignore filter, so the heavy trees are re-excluded
@@ -186,42 +229,7 @@ export function createGrepTool(runAbort?: AbortSignal) {
         if (includeIgnored) rgArgs.push('--hidden', '--no-ignore', '--glob', '!**/node_modules/**', '--glob', '!**/.git/**');
         rgArgs.push('--', pattern, target);
 
-        const out = await new Promise<{ text: string; capped: boolean }>((resolve, reject) => {
-          let buf = '';
-          let err = '';
-          let capped = false;
-          let settled = false;
-          const child = spawn(rgPath, rgArgs, { cwd: root, signal: merged });
-          const done = (fn: () => void) => { if (!settled) { settled = true; clearTimeout(timer); fn(); } };
-          const timer = setTimeout(() => {
-            child.kill();
-            done(() => reject(new Error(`grep timed out after ${GREP_TIMEOUT_MS}ms.`)));
-          }, GREP_TIMEOUT_MS);
-          child.stdout.on('data', (d: Buffer) => {
-            if (capped) return;
-            buf += d.toString();
-            // Stop rg the moment the cap is reached. Before this it kept scanning the whole
-            // tree with its output discarded, until it finished or the 15s timer fired — and
-            // the timer REJECTED, throwing away the 20KB already in hand. `context` made that
-            // ~21x more likely (200 matches × 21 lines fills the cap inside one file).
-            if (buf.length >= GREP_MAX_OUTPUT) {
-              capped = true;
-              buf = buf.slice(0, GREP_MAX_OUTPUT);
-              child.kill();
-            }
-          });
-          child.stderr.on('data', (d: Buffer) => { if (err.length < GREP_MAX_OUTPUT) err += d.toString(); });
-          child.on('error', (e) => done(() => reject(e)));
-          child.on('close', (code) => done(() => {
-            // A capped run was killed by us: the buffer IS the result. Otherwise rg's exit
-            // codes are 0 = matches, 1 = none, 2 = SOME path errored — and 2 arrives with the
-            // matches it did find still on stdout (one chmod-000 dir, a dangling symlink, a
-            // root-owned cache). Only an EMPTY buffer with a non-1 exit is a failure.
-            if (capped || buf) { resolve({ text: buf, capped }); return; }
-            if (code === 1 || code === 0) { resolve({ text: '', capped: false }); return; }
-            reject(new Error(err.trim() || `ripgrep exited with code ${code}`));
-          }));
-        });
+        const out = await runRipgrep(rgArgs, root, merged);
         const hint = filesOnly
           ? 'Add a "path" or "glob" filter, or a more specific pattern.'
           : 'Add a "path" or "glob" filter, a more specific pattern, or pass filesOnly:true to get just the paths.';

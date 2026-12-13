@@ -3,30 +3,10 @@
 import * as vscode from 'vscode';
 import { routeOnceOrUndefined, utilityModelPreference } from '../agent/core/routeOnce';
 import { cleanCommitMessage, looksLikeGarbage, buildTemplateFallback } from './commitMessageClean';
-
-const SYSTEM = `You write concise commit messages. Output ONLY the commit message text.
-
-GOOD output:
-feat: add OAuth login flow
-
-Adds OAuth2 authentication with refresh token rotation.
-
-GOOD output (single-line):
-fix: handle null user in profile fetch
-
-BAD output (never produce):
-- "Here is the commit message: feat: add..."
-- "\`\`\`\nfeat: add...\n\`\`\`"
-- "I cannot generate a commit message without more context"
-- "{\"subject\": \"feat: add...\"}"
-- "Sure, here's a commit message for your changes..."
-
-Rules:
-- First line: <72 char imperative subject (e.g. "feat: add X", "fix: handle Y")
-- Optional blank line + 1-3 sentence body for non-trivial changes
-- If recent commits are listed, match their style/prefix/casing exactly
-- No markdown, no fences, no JSON, no preamble, no explanation
-- Output the commit message text and nothing else`;
+import {
+  COMMIT_SYSTEM, COMMIT_TASK_KIND, COMMIT_MAX_TOKENS, COMMIT_TEMPERATURE,
+  filterDiff, shapeDiffForPrompt, buildCommitUserPrompt,
+} from './commitPrompt';
 
 interface GitRepo {
   rootUri: vscode.Uri;
@@ -35,24 +15,6 @@ interface GitRepo {
   log?(options?: { maxEntries?: number }): Promise<Array<{ message?: string }>>;
 }
 interface GitApi { repositories: GitRepo[] }
-
-/** Lockfiles / generated / minified paths whose diffs are noise for a commit message. */
-const NOISE_FILE = /(?:^|\/)(?:package-lock\.json|yarn\.lock|pnpm-lock\.yaml|composer\.lock|Cargo\.lock|Gemfile\.lock|poetry\.lock|.+\.min\.(?:js|css)|.+\.map|.+\.lock)$/i;
-
-/** Drop lockfiles, minified/generated files and binary blobs from a unified diff so the model
- *  sees real code changes. Falls back to the original if filtering would remove everything. */
-function filterDiff(diff: string): string {
-  const parts = diff.split(/(?=^diff --git )/m);
-  const kept = parts.filter((p) => {
-    if (!p.startsWith('diff --git')) return true; // preamble, keep
-    const path = p.match(/^diff --git a\/(.+?) b\//m)?.[1] ?? '';
-    if (path && NOISE_FILE.test(path)) return false;
-    if (/^Binary files .* differ$/m.test(p)) return false;
-    return true;
-  });
-  const out = kept.join('');
-  return out.trim() ? out : diff;
-}
 
 function getGitApi(): GitApi | undefined {
   const ext = vscode.extensions.getExtension<{ getAPI(v: number): GitApi }>('vscode.git');
@@ -82,7 +44,9 @@ export async function generateCommitMessage(): Promise<void> {
       void vscode.window.showInformationMessage('No changes to summarize. Stage some changes first.');
       return;
     }
-    const clipped = filterDiff(diff).slice(0, 12000);
+    // Filtered, then shaped to budget per-file: a blunt slice() used to drop every file after
+    // the first ~12k chars, so the subject described half the commit (2026-12-13).
+    const clipped = shapeDiffForPrompt(filterDiff(diff));
 
     let recent: string[] = [];
     try {
@@ -93,29 +57,25 @@ export async function generateCommitMessage(): Promise<void> {
         .slice(0, 10);
     } catch { /* style matching is best-effort */ }
 
-    const styleBlock = recent.length
-      ? `Recent commit messages in this repo — match this style and format:\n${recent.map((s) => `- ${s}`).join('\n')}\n\n`
-      : '';
-    const hintBlock = typed
-      ? `The user already started the commit message — treat it as guidance and refine/complete it:\n"${typed}"\n\n`
-      : '';
-
     const messages = [
-      { role: 'system' as const, content: SYSTEM },
-      { role: 'user' as const, content: `${styleBlock}${hintBlock}Generate a commit message for this diff:\n\n<diff>\n${clipped}\n</diff>` },
+      { role: 'system' as const, content: COMMIT_SYSTEM },
+      { role: 'user' as const, content: buildCommitUserPrompt({ recent, typed, diff: clipped }) },
     ];
 
     try {
 
-      // Up to three models. routeOnce's `trivial` chain is already enabled/keyed/not-rate-limited/
-      // small; a well-formed but junk response is the only reason left to loop.
+      // Up to three models on the STRONG 'chat' chain (gpt-oss-120b class heads, keyless
+      // big-pickle/nemotron behind it), not the speed-ordered 'trivial' table: summarizing a
+      // whole diff accurately is comprehension work, and the weaker models were the top source
+      // of vague subjects (2026-12-13). A configured utilityModel still heads attempt 1 as a
+      // preference; a junk response is the only reason left to loop to the next strong model.
       let msg = '';
       const tried: string[] = [];
       for (let attempt = 0; attempt < 3 && !msg; attempt++) {
         const r = await routeOnceOrUndefined(messages, {
-          taskKind: 'trivial',
-          temperature: 0.2,
-          maxTokens: 256,
+          taskKind: COMMIT_TASK_KIND,
+          temperature: COMMIT_TEMPERATURE,
+          maxTokens: COMMIT_MAX_TOKENS,
           ...(attempt === 0 ? { model: utilityModelPreference() } : {}),
           exclude: tried,
           label: 'commitMessage',

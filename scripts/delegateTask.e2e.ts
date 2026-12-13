@@ -49,6 +49,8 @@ async function main(): Promise<void> {
   ok('2c. sub-agent saw the delegated task',
     JSON.stringify(model.calls[0]?.messages).includes('Find the secret token'));
   ok('2d. sub-agent toolset includes readFile', model.calls[0]?.tools.includes('readFile') === true);
+  ok('2e. sub-agent toolset includes code navigation (outline/findSymbol/references/definition/hover)',
+    ['outline', 'findSymbol', 'references', 'definition', 'hover'].every((t) => model.calls[0]?.tools.includes(t)), JSON.stringify(model.calls[0]?.tools));
 
   // ── 3. Isolation + read-only guarantee ────────────────────────────────────
   const SUB_MUTATING = ['editFile', 'writeFile', 'deleteFile', 'delegateTask'];

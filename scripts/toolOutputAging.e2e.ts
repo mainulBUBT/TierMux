@@ -24,28 +24,26 @@ const call = (id: string, input: Record<string, unknown> = { path: `src/f${id}.t
   content: [{ type: 'tool-call', toolCallId: id, toolName: 'readFile', input }],
 } as unknown as ModelMessage);
 
-// ── 1+2: the RECENT WINDOW stays verbatim, older fat output is stubbed, stub is instructive ──
+// ── 1+2: the RECENT WINDOW (last 8 tool messages, raised from 3 in 4352c58) stays verbatim,
+// older fat output is stubbed, stub is instructive ──
 {
-  const messages: ModelMessage[] = [
-    { role: 'user', content: 'explore' },
-    call('a1'), result('a1', 'x'.repeat(30_000)),
-    call('a2'), result('a2', 'y'.repeat(28_000)),
-    call('a3'), result('a3', 'z'.repeat(27_000)),
-    call('a4'), result('a4', 'w'.repeat(26_000)),
-    { role: 'assistant', content: [{ type: 'text', text: 'thinking' }] },
-  ] as unknown as ModelMessage[];
+  const sizes = [30_000, 28_000, 27_000, 26_000, 25_000, 24_000, 23_000, 22_000, 21_000, 20_000];
+  const chars = 'abcdefghij';
+  const messages: ModelMessage[] = [{ role: 'user', content: 'explore' }];
+  for (let i = 0; i < 10; i++) messages.push(call(`a${i + 1}`), result(`a${i + 1}`, chars[i].repeat(sizes[i])));
+  messages.push({ role: 'assistant', content: [{ type: 'text', text: 'thinking' }] } as unknown as ModelMessage);
   const r = ageToolOutputs(messages);
   const out = r.messages!;
-  ok('stubbed chars counted', r.stubbedChars === 30_000, `${r.stubbedChars}`);
+  ok('stubbed chars counted (only the two outside the 8-window)', r.stubbedChars === 58_000, `${r.stubbedChars}`);
   const first = (out[2] as any).content[0];
   ok('older fat output elided', first.output.value.includes('elided') && first.output.value.length < 400, `${first.output.value.length} chars`);
   ok('stub names tool + input', first.output.value.includes('readFile src/fa1.ts'));
-  ok('stub carries re-run hint', first.output.value.includes('Re-run the tool'));
-  ok('the three most recent tool messages stay verbatim',
-    (out[4] as any).content[0].output.value === 'y'.repeat(28_000)
-    && (out[6] as any).content[0].output.value === 'z'.repeat(27_000)
-    && (out[8] as any).content[0].output.value === 'w'.repeat(26_000));
-  ok('user + assistant text untouched', (out[0] as any).content === 'explore' && (out[9] as any).content[0].text === 'thinking');
+  ok('stub carries re-run hint', /re-run narrower/.test(first.output.value), first.output.value.slice(0, 120));
+  ok('the eight most recent tool messages stay verbatim',
+    (out[4] as any).content[0].output.value.includes('elided')
+    && (out[6] as any).content[0].output.value === 'c'.repeat(27_000)
+    && (out[20] as any).content[0].output.value === 'j'.repeat(20_000));
+  ok('user + assistant text untouched', (out[0] as any).content === 'explore' && (out[21] as any).content[0].text === 'thinking');
   ok('no stub when nothing to age (single tool step)', ageToolOutputs([call('z'), result('z', 'x'.repeat(30_000))]).stubbedChars === 0);
   ok('no stub while the window is not yet full (two tool steps)',
     ageToolOutputs([call('p'), result('p', 'x'.repeat(30_000)), call('q'), result('q', 'y'.repeat(30_000))]).stubbedChars === 0);
@@ -67,39 +65,33 @@ const call = (id: string, input: Record<string, unknown> = { path: `src/f${id}.t
 
 // ── 4: idempotent — re-aging an aged transcript is a no-op ──
 {
-  const messages: ModelMessage[] = [
-    call('a1'), result('a1', 'x'.repeat(30_000)),
-    call('a2'), result('a2', 'y'.repeat(28_000)),
-    call('a3'), result('a3', 'z'.repeat(27_000)),
-    call('a4'), result('a4', 'w'.repeat(26_000)),
-  ];
+  const messages: ModelMessage[] = [];
+  const chars = 'abcdefghij';
+  for (let i = 0; i < 10; i++) messages.push(call(`a${i + 1}`), result(`a${i + 1}`, chars[i].repeat(20_000)));
   const once = ageToolOutputs(messages);
   const twice = ageToolOutputs(once.messages!);
   ok('idempotent on second pass', twice.stubbedChars === 0 && twice.messages === undefined);
-  ok('aged transcript keeps structure', (once.messages!.length) === messages.length && (once.messages![3] as any).content[0].output.value === 'y'.repeat(28_000));
+  ok('aged transcript keeps structure', (once.messages!.length) === messages.length && (once.messages![19] as any).content[0].output.value === 'j'.repeat(20_000));
 }
 
 // ── 6: json outputs are error payloads (every v3 tool returns `string | {error}`) and are
-//       never aged, however fat ──
+//       never aged, however fat — even when they fall OUTSIDE the recent window ──
 {
   const messages: ModelMessage[] = [
     call('j1'), { role: 'tool', content: [{ type: 'tool-result', toolCallId: 'j1', toolName: 'runCommand', output: { type: 'json', value: { error: 'x'.repeat(30_000) } } }] },
-    call('j2'), result('j2', 'y'.repeat(28_000)),
-    call('j3'), result('j3', 'z'.repeat(27_000)),
-    call('j4'), result('j4', 'w'.repeat(26_000)),
   ] as unknown as ModelMessage[];
+  for (let i = 1; i <= 9; i++) messages.push(call(`r${i}`), result(`r${i}`, 'y'.repeat(20_000)));
   const r = ageToolOutputs(messages);
-  ok('fat error payload never aged', r.stubbedChars === 0 && r.messages === undefined);
+  ok('only the in-window text result ages', r.stubbedChars === 20_000, `${r.stubbedChars}`);
+  ok('fat error payload never aged', (r.messages![1] as any).content[0].output.value.error.length === 30_000);
 }
 
 // ── 7: the stub's path comes from the ASSISTANT tool-call part, the only place it lives ──
 {
   const messages: ModelMessage[] = [
     call('p1', { path: 'src/deep/target.ts' }), result('p1', 'x'.repeat(30_000)),
-    call('p2', { pattern: 'TODO' }), result('p2', 'y'.repeat(28_000)),
-    call('p3'), result('p3', 'z'.repeat(27_000)),
-    call('p4'), result('p4', 'w'.repeat(26_000)),
   ] as unknown as ModelMessage[];
+  for (let i = 2; i <= 9; i++) messages.push(call(`p${i}`), result(`p${i}`, 'y'.repeat(20_000)));
   const stub = (ageToolOutputs(messages).messages![1] as any).content[0].output.value as string;
   ok('stub names the path with no input on the result part', stub.includes('readFile src/deep/target.ts'), stub.slice(0, 80));
 }

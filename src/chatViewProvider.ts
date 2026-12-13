@@ -329,6 +329,8 @@ interface Session {
   liveRuntimeName?: string;
   lastStepLabel?: string;
   lastTodos?: TodoItem[];
+  /** Cross-turn readFile cache (see AgentOpts.readCache). */
+  readCache?: Map<string, { result: string; stamps: string }>;
   /** Coarse "what's it doing right now" label shown next to this session's title in the tab
    *  list — 'Text change' while the model is streaming an answer, 'Modifications' while it's
    *  writing/editing/deleting a file or running a command. Cleared (via setStatus) once the
@@ -2506,7 +2508,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       const sdkMode = m.mode as AgentMode;
       const runner = sdkMode === 'plan' ? runPlanStream : sdkMode === 'ask' ? runAskStream : runAgentStream;
       diagLog('send.gate', `requestId=${m.requestId} · invoking ${sdkMode} runner`);
-      let result = await runner(this.makeAgentOpts(s, m.requestId, sdkMode, m.reasoningEffort ?? 'medium', cbk, m.model), {});
+      let result = await runner(this.makeAgentOpts(s, m.requestId, sdkMode, m.reasoningEffort, cbk, m.model), {});
       diagLog('send.gate', `requestId=${m.requestId} · runner returned paused=${result.paused} textLen=${result.text?.length ?? 0}`);
 
       if (!this.isActiveRun(s, m.requestId)) return;
@@ -2954,7 +2956,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       this.post({ type: 'userEcho', sessionId: s.id, requestId, text: planPrompt });
       const before = this.deps.usage.get();
       const sentAt = Date.now();
-      const result = await runAgentStream({ ...this.makeAgentOpts(s, requestId, 'agent', s.reasoningEffort ?? 'medium', cbk, s.model), todos: seeded }, {});
+      const result = await runAgentStream({ ...this.makeAgentOpts(s, requestId, 'agent', s.reasoningEffort, cbk, s.model), todos: seeded }, {});
 
       if (!this.isActiveRun(s, requestId)) return;
       cbk.settleReasoning();
@@ -3201,7 +3203,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     s: Session,
     requestId: string,
     mode: AgentMode,
-    effort: ReasoningEffort,
+    effort: ReasoningEffort | undefined,
     callbacks: ReturnType<typeof this.agentCallbacks>,
     pinnedModel?: string,
     excludeModels?: string[],
@@ -3443,6 +3445,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       onStep: (phase, label) => { if (!live()) return; s.lastStepLabel = label; this.post({ type: 'agentStep', sessionId: s.id, requestId, phase: phase as 'thinking' | 'synthesizing' | 'done', label }); },
       onSteerReady: (steer, cancelSteer) => { s.steer = live() ? steer : undefined; s.steerCancel = live() ? cancelSteer : undefined; },
       onTokens: (tokens) => { if (live()) this.post({ type: 'turnTokens', sessionId: s.id, tokens }); },
+      readCache: s.readCache ?? (s.readCache = new Map()),
       onTodos: (todos) => {
         if (!live()) return;
         s.lastTodos = todos;
@@ -3632,7 +3635,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       }
       // runAgentStream hard-codes mode:'agent' — Ask and Plan resumes must use their own runners.
       const run = resumeMode === 'ask' ? runAskStream : resumeMode === 'plan' ? runPlanStream : runAgentStream;
-      const result = await run({ ...this.makeAgentOpts(s, m.requestId, resumeMode, s.reasoningEffort ?? 'medium', cbk4, s.model), todos: s.lastTodos }, {});
+      const result = await run({ ...this.makeAgentOpts(s, m.requestId, resumeMode, s.reasoningEffort, cbk4, s.model), todos: s.lastTodos }, {});
       if (!this.isActiveRun(s, m.requestId)) return; // abandoned mid-run by a cancel
       // See the `result.failed` guard in the main send handler — show a real reply bubble with
       // the failure reason instead of a phantom blank "successful" turn.

@@ -77,7 +77,10 @@ export type AgentMode = 'plan' | 'agent' | 'ask';
 export interface AgentOpts {
   messages: ChatMessage[];
   mode: AgentMode;
-  effort: ReasoningEffort;
+  /** Reasoning effort the USER picked for this session; undefined = never chosen. The router
+   *  resolves undefined per candidate (free reasoning lanes default low — see
+   *  routerProvider.effortForCandidate), so no caller may paper over it with a literal here. */
+  effort?: ReasoningEffort;
   abortSignal?: AbortSignal;
   pinnedModel?: string;
   /** Host auto-approve toggle for this session — forwarded to the toolApproval policy. */
@@ -151,6 +154,9 @@ export interface AgentOpts {
   onSteerReady?: (steer: (text: string) => Promise<boolean>, cancelSteer?: (text: string) => void) => void;
   /** Live cumulative output tokens for the status line. */
   onTokens?: (outputTokens: number) => void;
+  /** Cross-turn readFile cache (session-scoped, host-owned): identical reads in later turns are
+   *  served without re-running, validated by path size+mtime. Cleared by any non-read tool. */
+  readCache?: Map<string, { result: string; stamps: string }>;
   onTodos: (todos: TodoItem[]) => void;
   /** Checkpoint baseline — fired by the v3 write tools AFTER reading a file's pre-write
    *  content but BEFORE mutating it (null = about to be created). The host wires this to

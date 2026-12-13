@@ -14,6 +14,8 @@ import { createGetDiagnosticsTool } from './tools/v3/getDiagnostics';
 import { createWebSearchTool } from './tools/network/webSearch';
 import { createFetchUrlTool } from './tools/network/fetchUrl';
 import { createRunCommandTool } from './tools/v3/runCommand';
+import { createOutlineTool, createFindSymbolTool, createReferencesTool, createDefinitionTool, createHoverTool } from './tools/v3/codeIntel';
+import { dedupeReads } from './dedupeReads';
 import { diagLog } from '../../util/diag';
 import { METHOD } from '../../context/system';
 import { loadAgents, type AgentDef } from '../agents';
@@ -45,7 +47,7 @@ export interface SubagentResult {
 /** Tool factories a sub-agent may be given, by name. Nothing that mutates: a sub-agent has no
  *  approval flow (AI SDK caveat), so every tool here must be safe to run unattended. */
 function subagentTools(opts: SubagentOpts, names?: string[]): ToolSet {
-  const all: ToolSet = {
+  let all: ToolSet = {
     readFile: createReadFileTool(),
     listDir: createListDirTool(),
     glob: createGlobTool(),
@@ -54,7 +56,18 @@ function subagentTools(opts: SubagentOpts, names?: string[]): ToolSet {
     webSearch: createWebSearchTool(),
     fetchUrl: createFetchUrlTool(),
     runCommand: createRunCommandTool({ abortSignal: opts.abortSignal, sessionId: opts.sessionId, requestId: opts.requestId, readOnly: true }),
+    // Same navigation as the main agent (with its bounded LS wait + ripgrep fallback): a delegated
+    // investigation that can only grep+read pays several round-trips per question (2026-12-13).
+    outline: createOutlineTool(),
+    findSymbol: createFindSymbolTool(),
+    references: createReferencesTool(),
+    definition: createDefinitionTool(),
+    hover: createHoverTool(),
   } as ToolSet;
+  // Identical reads inside the delegation are served from cache, not re-run — the sub-agent loop
+  // has no stuck guard of its own, so a repeat-read spin would otherwise burn its whole step cap.
+  const deduped = dedupeReads(all, () => {});
+  all = deduped;
   if (!names?.length) return all;
   const picked: ToolSet = {};
   for (const n of names) if (all[n]) picked[n] = all[n];

@@ -61,6 +61,8 @@ async function main() {
   ok('drops node_modules hits', !f1.includes('node_modules'));
   const f2 = await run(createFindSymbolTool(noServer), { query: 'zzz' });
   ok('no hit says so and points at grep', f2.includes('No symbol matching') && f2.includes('grep'));
+  const f3 = await run(createFindSymbolTool(noServer), { query: 'handleAuth' });
+  ok('empty server → findSymbol grep fallback hits in the same call', f3.includes('grep fallback hits') && f3.includes('a.ts:1'), f3);
 
   console.log('\n— references —');
   let seenArgs: unknown[] = [];
@@ -72,7 +74,7 @@ async function main() {
   ok('asks the reference provider at the symbol’s position', seenArgs[0] === 'vscode.executeReferenceProvider' && (seenArgs[2] as { line: number }).line === 0, JSON.stringify(seenArgs[2]));
   ok('lists each use with its code', r1.startsWith('2 reference(s)') && r1.includes('b.ts:2  handleAuth();'), r1);
   const r2 = await run(createReferencesTool(noServer), { path: 'a.ts', symbol: 'handleAuth' });
-  ok('no references says so and points at grep', r2.includes('No references') && r2.includes('grep'));
+  ok('empty server → references grep fallback hits', r2.includes('grep fallback hits') && r2.includes('a.ts:1') && r2.includes('b.ts:2'), r2);
   const r3 = await run(createReferencesTool(refs), { path: 'a.ts', symbol: 'ghost' });
   ok('a symbol absent from the file is an error', r3.startsWith('ERROR:') && r3.includes('ghost'));
 
@@ -81,6 +83,8 @@ async function main() {
   const d1 = await run(createDefinitionTool(def), { path: 'b.ts', symbol: 'handleAuth' });
   // The mock's asRelativePath returns absolute paths; real VS Code returns workspace-relative ones.
   ok('resolves to path:line and the declaration text', d1.endsWith('a.ts:1  export function handleAuth() {'), d1);
+  const d2 = await run(createDefinitionTool(noServer), { path: 'b.ts', symbol: 'handleAuth' });
+  ok('empty server → definition grep fallback hits', d2.includes('grep fallback hits') && d2.includes('a.ts:1'), d2);
 
   console.log('\n— hover —');
   const hoverExec: Exec = async () => [{ contents: [{ value: '```ts\nfunction handleAuth(): void\n```' }, 'Authenticates the request.', { language: 'ts', value: 'x' }] }] as never;
@@ -112,15 +116,15 @@ async function main() {
   await run(refTool, { path: 'a.ts', symbol: 'handleAuth' });
   ok('no kind = references (the old behaviour)', trace.at(-1) === 'vscode.executeReferenceProvider', trace.at(-1));
 
-  console.log('\n— an empty answer returns AT ONCE: one call, no wait, no retry, and it is logged —');
+  console.log('\n— an empty answer returns AT ONCE: one provider call, no wait, no retry; grep fallback answers + is logged —');
   let calls = 0; const logged: string[] = [];
   const emptyExec: Exec = async () => { calls++; return [] as never; };
   const t0 = Date.now();
   const e1 = await run(createReferencesTool(emptyExec, (scope, msg) => logged.push(`${scope} ${msg}`)), { path: 'a.ts', symbol: 'handleAuth' });
   ok('exactly one provider call (no retry)', calls === 1, `${calls}`);
   ok('it returned without waiting (no 700ms sleep)', Date.now() - t0 < 200, `${Date.now() - t0}ms`);
-  ok('the model is told to use grep/glob instead', e1.startsWith('No references found') && /use grep or glob instead/.test(e1), e1);
-  ok('the empty answer is logged (codeIntel.empty) so its frequency can be measured', logged.length === 1 && logged[0].startsWith('codeIntel.empty ') && logged[0].includes('executeReferenceProvider'), JSON.stringify(logged));
+  ok('the model gets grep fallback hits instead of a dead end', e1.startsWith('No references from the language server; grep fallback hits') && e1.includes('b.ts:2'), e1);
+  ok('the fallback is logged (codeIntel.grepFallback) so its frequency can be measured', logged.length === 1 && logged[0].startsWith('codeIntel.grepFallback '), JSON.stringify(logged));
   calls = 0;
   const e2 = await run(createReferencesTool(emptyExec), { path: 'a.ts', symbol: 'handleAuth', kind: 'incomingCalls' });
   ok('a call hierarchy with no items stops after ONE call too', calls === 1 && e2.startsWith('No callers found'), `${calls} | ${e2}`);
@@ -130,6 +134,18 @@ async function main() {
   const noOutline: string[] = [];
   await run(createOutlineTool(noServer, (s, m) => noOutline.push(`${s} ${m}`)), { path: 'a.ts' });
   ok('outline logs when it had to fall back to the regex extractor', noOutline.length === 1 && noOutline[0].includes('executeDocumentSymbolProvider'), JSON.stringify(noOutline));
+
+  console.log('\n— a language server that never answers is bounded: fallback in the same call —');
+  const hang: Exec = () => new Promise(() => {});
+  const hangLog: string[] = [];
+  const tHang = Date.now();
+  const hf = await run(createFindSymbolTool(hang, (s, m) => hangLog.push(`${s} ${m}`), 150), { query: 'handleAuth' });
+  ok('findSymbol stops waiting and answers from grep instead', hf.includes('a.ts:1') && Date.now() - tHang < 1500, `${Date.now() - tHang}ms | ${hf.split('\n')[0]}`);
+  ok('the timeout is logged (codeIntel.timeout)', hangLog.some((l) => l.startsWith('codeIntel.timeout')), JSON.stringify(hangLog));
+  const hr = await run(createReferencesTool(hang, undefined, 150), { path: 'a.ts', symbol: 'handleAuth' });
+  ok('references falls back to grep word hits too', hr.startsWith('No references from the language server') && hr.includes('b.ts:2'), hr.split('\n')[0]);
+  const ho = await run(createOutlineTool(hang, undefined, 150), { path: 'a.ts' });
+  ok('outline falls back to the regex map', ho.includes('source="regex'), ho.split('\n')[0]);
 
   console.log('\n— wiring —');
   const FIVE = ['outline', 'findSymbol', 'references', 'definition', 'hover'];

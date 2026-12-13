@@ -63,16 +63,18 @@ async function streamOnce(
   models: FallbackEntry[],
   scripts: Record<string, (c: ReadableStreamDefaultController<Uint8Array>, signal?: AbortSignal) => void>,
   cfg: Record<string, unknown>,
-  opts: { abortSignal?: AbortSignal; pinnedModel?: string; onFailover?: (from: string, reason: string) => void; onModelSelected?: (m: string) => void } = {},
-): Promise<{ parts: Array<{ type: string; delta?: string; finishReason?: { unified?: string } }>; dialed: string[]; text: string; finish: string; error: unknown }> {
+  opts: { abortSignal?: AbortSignal; pinnedModel?: string; sessionId?: string; effort?: 'off' | 'low' | 'medium' | 'high' | 'xhigh'; sources?: Parameters<typeof setModelSources>[0]; onFailover?: (from: string, reason: string) => void; onModelSelected?: (m: string) => void } = {},
+): Promise<{ parts: Array<{ type: string; delta?: string; finishReason?: { unified?: string } }>; dialed: string[]; bodies: string[]; text: string; finish: string; error: unknown }> {
   const g = globalThis as { __tiermuxTestConfig?: Record<string, unknown> };
   const prevCfg = g.__tiermuxTestConfig;
   g.__tiermuxTestConfig = { ...(prevCfg ?? {}), ...cfg };
-  setModelSources(makeSources(models));
+  setModelSources(opts.sources ?? makeSources(models));
   for (const m of models) recordOutcome(m.platform as string, m.modelId, true);
   __resetTaskRoundCounters();
   const dialed: string[] = [];
+  const bodies: string[] = [];
   globalThis.fetch = (async (_url: unknown, init?: { body?: string; signal?: AbortSignal }) => {
+    bodies.push(init?.body ?? '');
     const model = (JSON.parse(init?.body ?? '{}') as { model?: string }).model ?? '?';
     dialed.push(model);
     const body = new ReadableStream<Uint8Array>({ start: (c) => scripts[model]?.(c, init?.signal) });
@@ -84,7 +86,9 @@ async function streamOnce(
   try {
     const turn = createRouterProvider({
       taskKind: 'chat',
+      effort: opts.effort,
       pinnedModel: opts.pinnedModel,
+      sessionId: opts.sessionId,
       onFailover: opts.onFailover,
       onModelSelected: opts.onModelSelected && ((_p: string, m: string) => opts.onModelSelected!(m)),
     });
@@ -98,7 +102,7 @@ async function streamOnce(
     } finally { if (watchdog) clearTimeout(watchdog); }
   } catch (e) { error = e; } finally { globalThis.fetch = realFetch; g.__tiermuxTestConfig = prevCfg; }
   return {
-    parts, dialed, error,
+    parts, dialed, bodies, error,
     text: parts.filter((p) => p.type === 'text-delta').map((p) => p.delta ?? '').join(''),
     finish: parts.filter((p) => p.type === 'finish').map((p) => p.finishReason?.unified).join(','),
   };
@@ -522,6 +526,96 @@ async function main() {
     ok('46. a pinned model that drops fails on its own: original error, no seam, no other model dialled',
       errText(d.error) === 'TypeError: terminated' && d.text === 'half a repl' && d.dialed.join(',') === P && failoversD.length === 0,
       JSON.stringify({ error: errText(d.error), text: d.text, dialed: d.dialed, failoversD }));
+  }
+
+  console.log('— the chain deadline must not refuse the FIRST failover after a silent head (2026-12-13) —');
+  {
+    // Defaults collide: silent-head gate (connectTimeoutMs) and chainDeadlineMs are BOTH 60s, so
+    // the head's timeout exhausted the step before candidate #2 was ever dialled — Auto routing
+    // looked stuck and died without failover. Here the deadline (200ms) is SHORTER than the gate
+    // (300ms): the head times out past the deadline, and the second candidate must still run.
+    const enc = new TextEncoder();
+    const answerWith = (model: string, text: string) => (c: ReadableStreamDefaultController<Uint8Array>) => {
+      c.enqueue(enc.encode(`data: ${JSON.stringify({ id: 'x', object: 'chat.completion.chunk', model, choices: [{ index: 0, delta: { content: text }, finish_reason: 'stop' }] })}\n\n`));
+      c.enqueue(enc.encode('data: [DONE]\n\n'));
+      c.close();
+    };
+    const HEAD = 'silent-head', SECOND = 'second-model';
+    const r = await streamOnce([entry('groq', HEAD, 0), entry('groq', SECOND, 1)], {
+      [HEAD]: (_c, signal) => { signal?.addEventListener('abort', () => { try { _c.error(signal.reason); } catch { /* closed */ } }, { once: true }); },
+      [SECOND]: answerWith(SECOND, 'second model answered'),
+    }, { connectTimeoutMs: 300, firstContentTimeoutMs: 300, chainDeadlineMs: 200 });
+    ok('47. after the silent head burns past the chain deadline, the next candidate is still dialled',
+      !r.error && r.dialed.join(',') === `${HEAD},${SECOND}`, JSON.stringify({ dialed: r.dialed, error: r.error instanceof Error ? r.error.message : String(r.error) }));
+    ok('48. and it serves the step', r.text === 'second model answered' && r.finish === 'stop' && isInCooldown('groq', HEAD) && !isInCooldown('groq', SECOND),
+      JSON.stringify({ text: r.text, finish: r.finish, headCooled: isInCooldown('groq', HEAD) }));
+    recordOutcome('groq', HEAD, true);
+  }
+
+  console.log('— a failover winner must not keep the lead next turn once the preferred model is back (2026-12-13) —');
+  {
+    // Turn 1: the preferred model (rank 1) drops, the rank-5 stand-in serves and sticks WITH
+    // displaced=[preferred]. Turn 2 (new provider instance, same session): the session seed used
+    // to restore the winner with an EMPTY displaced, so the preferred model's return from
+    // cooldown was never noticed and the slow stand-in led every later turn.
+    const enc = new TextEncoder();
+    const answerWith = (model: string, text: string) => (c: ReadableStreamDefaultController<Uint8Array>) => {
+      c.enqueue(enc.encode(`data: ${JSON.stringify({ id: 'x', object: 'chat.completion.chunk', model, choices: [{ index: 0, delta: { content: text }, finish_reason: 'stop' }] })}\n\n`));
+      c.enqueue(enc.encode('data: [DONE]\n\n'));
+      c.close();
+    };
+    const PREF = 'preferred-m', STAND = 'standin-m';
+    const entries = [entry('groq', PREF, 0), entry('groq', STAND, 1)];
+    const sources = {
+      ...makeSources(entries),
+      catalog: { find: (_p: string, m: string) => ({ intelligenceRank: m === PREF ? 1 : 5, speedRank: 1, supportsTools: true }) },
+    } as unknown as Parameters<typeof setModelSources>[0];
+    const drop = (): TypeError => Object.assign(new TypeError('terminated'), { cause: Object.assign(new Error('other side closed'), { code: 'UND_ERR_SOCKET' }) });
+    const t1 = await streamOnce(entries, {
+      [PREF]: (c) => { setTimeout(() => { try { c.error(drop()); } catch { /* closed */ } }, 30); },
+      [STAND]: answerWith(STAND, 'stand-in served'),
+    }, {}, { sessionId: 'conv-displaced', sources });
+    ok('49. turn 1: the preferred model drops and the stand-in serves', !t1.error && t1.dialed[0] === PREF && t1.text === 'stand-in served',
+      JSON.stringify({ dialed: t1.dialed, text: t1.text, error: t1.error instanceof Error ? t1.error.message : String(t1.error) }));
+    // streamOnce's own setup records a clean outcome for every model, so by turn 2 the preferred
+    // model is healthy again — exactly the displaced-returns moment.
+    const t2 = await streamOnce(entries, {
+      [PREF]: answerWith(PREF, 'preferred is back'),
+      [STAND]: answerWith(STAND, 'stand-in again'),
+    }, {}, { sessionId: 'conv-displaced', sources });
+    ok('50. turn 2 opens on the preferred model again, not the seeded stand-in', !t2.error && t2.dialed[0] === PREF && t2.text === 'preferred is back',
+      JSON.stringify({ dialed: t2.dialed, text: t2.text }));
+  }
+
+  console.log('— reasoning effort: free lanes default low when the user never chose; explicit always wins —');
+  {
+    const FREE = 'test/free-reasoner:free';
+    const wireEffort = (body: string): string => {
+      const b = JSON.parse(body || '{}') as { reasoning_effort?: string; reasoning?: { effort?: string } };
+      return b.reasoning_effort ?? b.reasoning?.effort ?? '';
+    };
+    const freeSources = (platform: string, modelId: string) => {
+      const s = makeSources([entry(platform, modelId, 0)]) as unknown as { catalog: { find: (p: string, m: string) => unknown } };
+      s.catalog.find = (p: string, m: string) => (p === platform && m === modelId
+        ? { intelligenceRank: 1, speedRank: 1, supportsTools: true, supportsReasoning: true, tags: ['free'] }
+        : { intelligenceRank: 1, speedRank: 1, supportsTools: true });
+      return s as unknown as Parameters<typeof setModelSources>[0];
+    };
+    const script = (c: unknown) => { (c as { enqueue: (b: Uint8Array) => void }).enqueue(new TextEncoder().encode(`data: ${JSON.stringify({ choices: [{ delta: { content: 'ok' } }] })}\n\ndata: [DONE]\n\n`)); };
+    const r1 = await streamOnce([entry('kilo', FREE, 0)], { [FREE]: script }, {}, { sources: freeSources('kilo', FREE) });
+    ok('51. an unset effort on a free reasoning lane sends low, not the historical medium', wireEffort(r1.bodies[0] ?? '') === 'low', wireEffort(r1.bodies[0] ?? ''));
+    const r2 = await streamOnce([entry('kilo', FREE, 0)], { [FREE]: script }, {}, { sources: freeSources('kilo', FREE), effort: 'high' });
+    ok('52. an explicit user effort wins over the free-lane default', wireEffort(r2.bodies[0] ?? '') === 'high', wireEffort(r2.bodies[0] ?? ''));
+    const PAID = 'test/paid-reasoner';
+    const paidSources = (() => {
+      const s = makeSources([entry('groq', PAID, 0)]) as unknown as { catalog: { find: (p: string, m: string) => unknown } };
+      s.catalog.find = (p: string, m: string) => (p === 'groq' && m === PAID
+        ? { intelligenceRank: 1, speedRank: 1, supportsTools: true, supportsReasoning: true }
+        : { intelligenceRank: 1, speedRank: 1, supportsTools: true });
+      return s as unknown as Parameters<typeof setModelSources>[0];
+    })();
+    const r3 = await streamOnce([entry('groq', PAID, 0)], { [PAID]: script }, {}, { sources: paidSources });
+    ok('53. keyed reasoning lanes keep the historical medium when effort is unset', wireEffort(r3.bodies[0] ?? '') === 'medium', wireEffort(r3.bodies[0] ?? ''));
   }
 
   globalThis.fetch = realFetch;
