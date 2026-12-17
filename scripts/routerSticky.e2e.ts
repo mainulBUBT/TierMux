@@ -574,7 +574,7 @@ async function main() {
       [E]: (c) => { c.enqueue(frame(E, { content: 'should not run' }, 'stop')); c.close(); },
     }, {}, { pinnedModel: `groq::${P}`, onFailover: (from) => failoversD.push(from) });
     ok('46. a pinned model that drops fails on its own: original error, no seam, no other model dialled',
-      errText(d.error) === 'TypeError: terminated' && d.text === 'half a repl' && d.dialed.join(',') === P && failoversD.length === 0,
+      errText(d.error) === 'TypeError: terminated (UND_ERR_SOCKET: other side closed)' && d.text === 'half a repl' && d.dialed.join(',') === P && failoversD.length === 0,
       JSON.stringify({ error: errText(d.error), text: d.text, dialed: d.dialed, failoversD }));
   }
 
