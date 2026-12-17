@@ -5,6 +5,8 @@ All notable changes to TierMux are documented here. The format is loosely
 
 ## [Unreleased]
 
+## [3.0.9] — 2026-12-18
+
 ### Fixed — a failed fetch names its cause (2026-12-13)
 
 - **"fetch failed" now says why.** Undici hides the reason (ENOTFOUND, ECONNREFUSED,
