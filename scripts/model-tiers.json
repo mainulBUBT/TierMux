@@ -439,6 +439,10 @@
   "tier": "strong",
   "note": "BenchLM 65.67 (DeepSeek V4.1 Flash 1017, the 2026-10-17 snapshot of V4.1 Flash), read 2026-10-20"
  },
+ "deepseek-v4.1-flash-sandbase": {
+  "tier": "strong",
+  "note": "SandBase-hosted DeepSeek V4.1 Flash (V4.1 Flash class)"
+ },
  "default": {
   "tier": "small",
   "note": "LLM7 default: random pick over its free pool, floor Mistral Nemo"
@@ -454,6 +458,10 @@
  "devstral-2-123b": {
   "tier": "mid",
   "note": "123B agentic code"
+ },
+ "devstral-2-123b-instruct-2512-int4-autoround": {
+  "tier": "mid",
+  "note": "INT4 build of Devstral 2 123B (agentic code)"
  },
  "devstral-2512": {
   "tier": "mid",
@@ -742,6 +750,10 @@
  "gemma-4-31b": {
   "tier": "mid",
   "note": "BenchLM 52.58 (Gemma 4 31B)"
+ },
+ "gemma-4-31b-it-fp8": {
+  "tier": "mid",
+  "note": "FP8 build of Gemma 4 31B (BenchLM 52.58)"
  },
  "gemma-4-31b-it": {
   "tier": "mid",
@@ -1047,6 +1059,10 @@
   "tier": "strong",
   "note": "BenchLM 61"
  },
+ "hy4": {
+  "tier": "strong",
+  "note": "Hy4 (BenchLM 61.25 preview -- bench-align v5.8 2026-09-30 scale)"
+ },
  "hy4-preview": {
   "tier": "strong",
   "note": "BenchLM 61.25 (Hy4 preview) -- bench-align v5.8 (2026-09-30) scale"
@@ -1054,6 +1070,10 @@
  "inkling": {
   "tier": "strong",
   "note": "BenchLM 60.52 (Inkling)"
+ },
+ "inkling-2-mini": {
+  "tier": "strong",
+  "note": "Inkling 2 Mini (Thinking Machines), Inkling-class"
  },
  "inkling-small": {
   "tier": "strong",
@@ -1111,6 +1131,10 @@
   "tier": "strong",
   "note": "Moonshot coding line, K2.6/2.7-class"
  },
+ "kimi-for-coding-highspeed": {
+  "tier": "strong",
+  "note": "High-throughput build of Kimi For Coding (K2.6/2.7-class)"
+ },
  "kimi-k2": {
   "tier": "small",
   "note": "BenchLM 23.3"
@@ -1138,6 +1162,18 @@
  "kimi-k3": {
   "tier": "frontier",
   "note": "BenchLM 74.63 (Kimi K3)"
+ },
+ "kimi-k3-256k": {
+  "tier": "frontier",
+  "note": "Kimi K3 (256K context build; BenchLM 74.63)"
+ },
+ "kimi-k3.1-pro": {
+  "tier": "frontier",
+  "note": "Kimi K3.1 Pro, flagship successor of K3 (BenchLM 74.63 class)"
+ },
+ "kimi-k3.1-pro-highspeed": {
+  "tier": "frontier",
+  "note": "Kimi K3.1 Pro high-throughput build"
  },
  "kokoro": {
   "tier": "small",
@@ -2099,6 +2135,14 @@
   "tier": "mid",
   "note": "next-size coder"
  },
+ "qwen3-coder-next-fp8": {
+  "tier": "mid",
+  "note": "FP8 build of Qwen3 Coder Next"
+ },
+ "qwen3-coder-30b": {
+  "tier": "mid",
+  "note": "Qwen3 Coder 30B-A3B"
+ },
  "qwen3-coder-plus": {
   "tier": "strong",
   "note": "1M-ctx coder, Plus tier"
@@ -2203,6 +2247,10 @@
   "tier": "mid",
   "note": "BenchLM 47.89 (Qwen3.6-27B)"
  },
+ "qwen3.6-27b-fp8": {
+  "tier": "mid",
+  "note": "FP8 build of Qwen3.6-27B (BenchLM 47.89)"
+ },
  "qwen3.6-35b": {
   "tier": "mid",
   "note": "FreeInference's id for Qwen3.6-35B-A3B (BenchLM 43.99)"
@@ -2210,6 +2258,10 @@
  "qwen3.6-35b-a3b": {
   "tier": "mid",
   "note": "BenchLM 43.99 (Qwen3.6-35B-A3B)"
+ },
+ "qwen3.6-35b-a3b-fp8": {
+  "tier": "mid",
+  "note": "FP8 build of Qwen3.6-35B-A3B (BenchLM 43.99)"
  },
  "qwen3.6-max-preview": {
   "tier": "strong",

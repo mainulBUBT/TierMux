@@ -62,6 +62,8 @@ export type Platform =
   | 'scnet'
   | 'speka'
   | 'synap'
+  | '100milionseek'
+  | 'freepi'
   | 'custom';
 
 export type ReasoningEffort = 'off' | 'low' | 'medium' | 'high' | 'xhigh';

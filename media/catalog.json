@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "note": "Synced from remote /models JSON — 740 models from 53 providers.",
+  "note": "Synced from remote /models JSON — 795 models from 59 providers.",
   "models": [
     {
       "platform": "agnes",
@@ -434,8 +434,8 @@
         "mid",
         "free"
       ],
-      "origInputPricePer1M": 0.15,
-      "origOutputPricePer1M": 0.6,
+      "origInputPricePer1M": 0.33,
+      "origOutputPricePer1M": 0.71,
       "outputTokenLimit": 32768
     },
     {
@@ -455,8 +455,8 @@
         "mid",
         "free"
       ],
-      "origInputPricePer1M": 0.075,
-      "origOutputPricePer1M": 0.3,
+      "origInputPricePer1M": 0.17,
+      "origOutputPricePer1M": 0.36,
       "outputTokenLimit": 32768
     },
     {
@@ -505,29 +505,6 @@
       "insight": "Main Kilo router selecting backend free models dynamically",
       "origInputPricePer1M": 0,
       "origOutputPricePer1M": 0
-    },
-    {
-      "platform": "llm7",
-      "modelId": "codestral-latest",
-      "displayName": "Codestral Latest (LLM7)",
-      "intelligenceRank": 5,
-      "speedRank": 1,
-      "released": "2024-05",
-      "sizeLabel": "Medium",
-      "contextWindow": 32000,
-      "rpmLimit": 60,
-      "rpdLimit": 1000,
-      "monthlyTokenBudget": "1000000",
-      "supportsTools": true,
-      "supportsVision": false,
-      "supportsReasoning": false,
-      "tags": [
-        "mid",
-        "free"
-      ],
-      "insight": "Fastest but weakest overall reasoning",
-      "origInputPricePer1M": 0.3,
-      "origOutputPricePer1M": 0.9
     },
     {
       "platform": "llmgateway",
@@ -840,6 +817,28 @@
       ]
     },
     {
+      "platform": "pollinations",
+      "modelId": "openai-fast",
+      "displayName": "OpenAI Fast (Pollinations, keyless)",
+      "intelligenceRank": 6,
+      "speedRank": 2,
+      "released": "2025-01",
+      "sizeLabel": "Small",
+      "contextWindow": 128000,
+      "rpmLimit": 2,
+      "rpdLimit": 2880,
+      "monthlyTokenBudget": "anonymous",
+      "supportsTools": true,
+      "supportsVision": false,
+      "supportsReasoning": true,
+      "origInputPricePer1M": 0.15,
+      "origOutputPricePer1M": 0.6,
+      "tags": [
+        "strong",
+        "free"
+      ]
+    },
+    {
       "platform": "poolside",
       "modelId": "poolside/laguna-xs-2.1",
       "displayName": "Poolside Laguna XS 2.1",
@@ -1016,6 +1015,146 @@
       "origOutputPricePer1M": 0.15
     },
     {
+      "platform": "nararouter",
+      "modelId": "agnes-2.0-flash",
+      "displayName": "Agnes 2.0 Flash",
+      "intelligenceRank": 4,
+      "speedRank": 2,
+      "contextWindow": 512000,
+      "rpmLimit": 15,
+      "rpdLimit": 1000,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": true,
+      "supportsReasoning": true,
+      "tags": [
+        "mid",
+        "free"
+      ],
+      "origInputPricePer1M": 0.03,
+      "origOutputPricePer1M": 0.11
+    },
+    {
+      "platform": "nararouter",
+      "modelId": "stepfun-3.7-flash",
+      "displayName": "Step 3.7 Flash",
+      "intelligenceRank": 4,
+      "speedRank": 2,
+      "contextWindow": 262000,
+      "rpmLimit": 15,
+      "rpdLimit": 1000,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": true,
+      "supportsReasoning": true,
+      "tags": [
+        "mid",
+        "free"
+      ],
+      "origInputPricePer1M": 0.04,
+      "origOutputPricePer1M": 0.23
+    },
+    {
+      "platform": "nararouter",
+      "modelId": "mistral-medium-3-5",
+      "displayName": "Mistral Medium 3.5",
+      "intelligenceRank": 2,
+      "speedRank": 3,
+      "contextWindow": 256000,
+      "rpmLimit": 15,
+      "rpdLimit": 1000,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": true,
+      "supportsReasoning": true,
+      "tags": [
+        "mid",
+        "free"
+      ],
+      "origInputPricePer1M": 0.3,
+      "origOutputPricePer1M": 1.5
+    },
+    {
+      "platform": "nararouter",
+      "modelId": "mistral-large",
+      "displayName": "Mistral Large",
+      "intelligenceRank": 2,
+      "speedRank": 4,
+      "contextWindow": 252000,
+      "rpmLimit": 15,
+      "rpdLimit": 1000,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": true,
+      "supportsReasoning": false,
+      "tags": [
+        "mid",
+        "free"
+      ],
+      "origInputPricePer1M": 0.15,
+      "origOutputPricePer1M": 0.45
+    },
+    {
+      "platform": "nararouter",
+      "modelId": "agnes-2.5-flash",
+      "displayName": "Agnes 2.5 Flash",
+      "intelligenceRank": 4,
+      "speedRank": 2,
+      "contextWindow": 512000,
+      "rpmLimit": 15,
+      "rpdLimit": 1000,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": true,
+      "supportsReasoning": true,
+      "tags": [
+        "mid",
+        "free"
+      ],
+      "origInputPricePer1M": 0.06,
+      "origOutputPricePer1M": 0.18
+    },
+    {
+      "platform": "nararouter",
+      "modelId": "laguna-s-2.1",
+      "displayName": "Laguna S 2.1",
+      "intelligenceRank": 3,
+      "speedRank": 3,
+      "contextWindow": 262000,
+      "rpmLimit": 15,
+      "rpdLimit": 1000,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": false,
+      "supportsReasoning": true,
+      "tags": [
+        "mid",
+        "free"
+      ],
+      "origInputPricePer1M": 0.1,
+      "origOutputPricePer1M": 0.2
+    },
+    {
+      "platform": "nararouter",
+      "modelId": "ling-3.0-flash-free",
+      "displayName": "Ling 3.0 Flash Free",
+      "intelligenceRank": 3,
+      "speedRank": 2,
+      "contextWindow": 262000,
+      "rpmLimit": 15,
+      "rpdLimit": 1000,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": false,
+      "supportsReasoning": false,
+      "tags": [
+        "mid",
+        "free"
+      ],
+      "origInputPricePer1M": 0.02,
+      "origOutputPricePer1M": 0.06
+    },
+    {
       "platform": "kenari",
       "modelId": "nemotron-3-5-lightning:free",
       "displayName": "Nemotron 3.5 Lightning",
@@ -1114,26 +1253,6 @@
       ],
       "origInputPricePer1M": 0.6,
       "origOutputPricePer1M": 2.4
-    },
-    {
-      "platform": "router9",
-      "modelId": "minimax/minimax-m3",
-      "displayName": "Minimax M3",
-      "intelligenceRank": 2,
-      "speedRank": 3,
-      "contextWindow": 1048576,
-      "rpmLimit": 15,
-      "rpdLimit": 30,
-      "monthlyTokenBudget": "",
-      "supportsTools": true,
-      "supportsVision": true,
-      "supportsReasoning": true,
-      "tags": [
-        "strong",
-        "free"
-      ],
-      "origInputPricePer1M": 0.45,
-      "origOutputPricePer1M": 1.8
     },
     {
       "platform": "orcarouter",
@@ -1554,26 +1673,6 @@
     },
     {
       "platform": "requesty",
-      "modelId": "nvidia/muse-glimmer-30b",
-      "displayName": "Muse Glimmer 30B",
-      "intelligenceRank": 3,
-      "speedRank": 4,
-      "contextWindow": 131072,
-      "rpmLimit": 20,
-      "rpdLimit": 200,
-      "monthlyTokenBudget": "",
-      "supportsTools": true,
-      "supportsVision": true,
-      "supportsReasoning": true,
-      "tags": [
-        "mid",
-        "free"
-      ],
-      "origInputPricePer1M": 0,
-      "origOutputPricePer1M": 0
-    },
-    {
-      "platform": "requesty",
       "modelId": "nvidia/nemotron-3.5-lightning-30b-a3b",
       "displayName": "Nemotron 3.5 Lightning 30B",
       "intelligenceRank": 2,
@@ -1751,6 +1850,26 @@
       ],
       "origInputPricePer1M": 0.6,
       "origOutputPricePer1M": 2.4
+    },
+    {
+      "platform": "llm7",
+      "modelId": "mistral-Nemo-Instruct-2407",
+      "displayName": "Mistral Nemo Instruct 2407",
+      "intelligenceRank": 5,
+      "speedRank": 3,
+      "contextWindow": 128000,
+      "rpmLimit": 60,
+      "rpdLimit": 1000,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": false,
+      "supportsReasoning": false,
+      "tags": [
+        "small",
+        "free"
+      ],
+      "origInputPricePer1M": 0.029,
+      "origOutputPricePer1M": 0.03
     },
     {
       "platform": "kilo",
@@ -2296,6 +2415,26 @@
       "origOutputPricePer1M": 3.75
     },
     {
+      "platform": "nararouter",
+      "modelId": "nemotron-3-ultra",
+      "displayName": "Nemotron 3 Ultra",
+      "intelligenceRank": 1,
+      "speedRank": 4,
+      "contextWindow": 1000000,
+      "rpmLimit": 15,
+      "rpdLimit": 1000,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": false,
+      "supportsReasoning": true,
+      "tags": [
+        "mid",
+        "free"
+      ],
+      "origInputPricePer1M": 0.65,
+      "origOutputPricePer1M": 3.25
+    },
+    {
       "platform": "groq",
       "modelId": "qwen/qwen3.8-27b",
       "displayName": "Qwen/Qwen3.8-27B",
@@ -2334,6 +2473,346 @@
       ],
       "origInputPricePer1M": 0.0399,
       "origOutputPricePer1M": 0.0784
+    },
+    {
+      "platform": "xkiro",
+      "modelId": "qwen/qwen3.7-plus:free",
+      "displayName": "Qwen3.7 Plus",
+      "intelligenceRank": 2,
+      "speedRank": 3,
+      "contextWindow": 1000000,
+      "rpmLimit": 15,
+      "rpdLimit": 1000,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": true,
+      "supportsReasoning": true,
+      "tags": [
+        "strong",
+        "free"
+      ],
+      "origInputPricePer1M": 0,
+      "origOutputPricePer1M": 0
+    },
+    {
+      "platform": "xkiro",
+      "modelId": "qwen/qwen3.8-max:free",
+      "displayName": "Qwen3.8 Max",
+      "intelligenceRank": 1,
+      "speedRank": 4,
+      "contextWindow": 1000000,
+      "rpmLimit": 15,
+      "rpdLimit": 1000,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": true,
+      "supportsReasoning": true,
+      "tags": [
+        "frontier",
+        "free"
+      ],
+      "origInputPricePer1M": 0,
+      "origOutputPricePer1M": 0
+    },
+    {
+      "platform": "xkiro",
+      "modelId": "qwen/qwen3.7-max:free",
+      "displayName": "Qwen3.7 Max",
+      "intelligenceRank": 1,
+      "speedRank": 4,
+      "contextWindow": 1000000,
+      "rpmLimit": 15,
+      "rpdLimit": 1000,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": false,
+      "supportsReasoning": true,
+      "tags": [
+        "strong",
+        "free"
+      ],
+      "origInputPricePer1M": 0,
+      "origOutputPricePer1M": 0
+    },
+    {
+      "platform": "xkiro",
+      "modelId": "qwen/qwen3.6-plus:free",
+      "displayName": "Qwen3.6 Plus",
+      "intelligenceRank": 2,
+      "speedRank": 3,
+      "contextWindow": 1000000,
+      "rpmLimit": 15,
+      "rpdLimit": 1000,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": true,
+      "supportsReasoning": true,
+      "tags": [
+        "strong",
+        "free"
+      ],
+      "origInputPricePer1M": 0,
+      "origOutputPricePer1M": 0
+    },
+    {
+      "platform": "xkiro",
+      "modelId": "qwen/qwen3.6-max-preview:free",
+      "displayName": "Qwen3.6 Max Preview (Free)",
+      "intelligenceRank": 1,
+      "speedRank": 4,
+      "contextWindow": 262144,
+      "rpmLimit": 15,
+      "rpdLimit": 1000,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": false,
+      "supportsReasoning": true,
+      "tags": [
+        "strong",
+        "free"
+      ],
+      "origInputPricePer1M": 0,
+      "origOutputPricePer1M": 0
+    },
+    {
+      "platform": "xkiro",
+      "modelId": "qwen/qwen3.6-27b:free",
+      "displayName": "Qwen3.6 27B",
+      "intelligenceRank": 3,
+      "speedRank": 3,
+      "contextWindow": 262144,
+      "rpmLimit": 15,
+      "rpdLimit": 1000,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": true,
+      "supportsReasoning": true,
+      "tags": [
+        "mid",
+        "free"
+      ],
+      "origInputPricePer1M": 0,
+      "origOutputPricePer1M": 0
+    },
+    {
+      "platform": "xkiro",
+      "modelId": "qwen/qwen3.5-plus:free",
+      "displayName": "Qwen3.5 Plus (Free)",
+      "intelligenceRank": 2,
+      "speedRank": 3,
+      "contextWindow": 1000000,
+      "rpmLimit": 15,
+      "rpdLimit": 1000,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": true,
+      "supportsReasoning": true,
+      "tags": [
+        "mid",
+        "free"
+      ],
+      "origInputPricePer1M": 0,
+      "origOutputPricePer1M": 0
+    },
+    {
+      "platform": "xkiro",
+      "modelId": "qwen/qwen3.5-omni-plus:free",
+      "displayName": "Qwen3.5 Omni Plus (Free)",
+      "intelligenceRank": 3,
+      "speedRank": 3,
+      "contextWindow": 262144,
+      "rpmLimit": 15,
+      "rpdLimit": 1000,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": true,
+      "supportsReasoning": true,
+      "tags": [
+        "strong",
+        "free"
+      ],
+      "origInputPricePer1M": 0,
+      "origOutputPricePer1M": 0
+    },
+    {
+      "platform": "xkiro",
+      "modelId": "qwen/qwen3.6-35b-a3b:free",
+      "displayName": "Qwen3.6 35B A3B (Free)",
+      "intelligenceRank": 2,
+      "speedRank": 4,
+      "contextWindow": 262144,
+      "rpmLimit": 15,
+      "rpdLimit": 1000,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": true,
+      "supportsReasoning": true,
+      "tags": [
+        "mid",
+        "free"
+      ],
+      "origInputPricePer1M": 0,
+      "origOutputPricePer1M": 0
+    },
+    {
+      "platform": "xkiro",
+      "modelId": "qwen/qwen3.5-flash:free",
+      "displayName": "Qwen3.5 Flash (Free)",
+      "intelligenceRank": 3,
+      "speedRank": 2,
+      "contextWindow": 1000000,
+      "rpmLimit": 15,
+      "rpdLimit": 1000,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": true,
+      "supportsReasoning": true,
+      "tags": [
+        "strong",
+        "free"
+      ],
+      "origInputPricePer1M": 0,
+      "origOutputPricePer1M": 0
+    },
+    {
+      "platform": "xkiro",
+      "modelId": "qwen/qwen3.5-397b-a17b:free",
+      "displayName": "Qwen3.5 397B A17B",
+      "intelligenceRank": 1,
+      "speedRank": 5,
+      "contextWindow": 262144,
+      "rpmLimit": 15,
+      "rpdLimit": 1000,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": true,
+      "supportsReasoning": true,
+      "tags": [
+        "strong",
+        "free"
+      ],
+      "origInputPricePer1M": 0,
+      "origOutputPricePer1M": 0
+    },
+    {
+      "platform": "xkiro",
+      "modelId": "qwen/qwen3.5-omni-flash:free",
+      "displayName": "Qwen3.5 Omni Flash (Free)",
+      "intelligenceRank": 4,
+      "speedRank": 2,
+      "contextWindow": 262144,
+      "rpmLimit": 15,
+      "rpdLimit": 1000,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": true,
+      "supportsReasoning": true,
+      "tags": [
+        "mid",
+        "free"
+      ],
+      "origInputPricePer1M": 0,
+      "origOutputPricePer1M": 0
+    },
+    {
+      "platform": "xkiro",
+      "modelId": "qwen/qwen3-max:free",
+      "displayName": "Qwen3 Max (Free)",
+      "intelligenceRank": 1,
+      "speedRank": 4,
+      "contextWindow": 262144,
+      "rpmLimit": 15,
+      "rpdLimit": 1000,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": true,
+      "supportsReasoning": true,
+      "tags": [
+        "mid",
+        "free"
+      ],
+      "origInputPricePer1M": 0,
+      "origOutputPricePer1M": 0
+    },
+    {
+      "platform": "xkiro",
+      "modelId": "qwen/qwen-plus-2025-07-28:free",
+      "displayName": "Qwen Plus 0728 (Free)",
+      "intelligenceRank": 3,
+      "speedRank": 3,
+      "contextWindow": 131072,
+      "rpmLimit": 15,
+      "rpdLimit": 1000,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": true,
+      "supportsReasoning": true,
+      "tags": [
+        "mid",
+        "free"
+      ],
+      "origInputPricePer1M": 0,
+      "origOutputPricePer1M": 0
+    },
+    {
+      "platform": "xkiro",
+      "modelId": "qwen/qwen3-coder-plus:free",
+      "displayName": "Qwen3 Coder Plus (Free)",
+      "intelligenceRank": 1,
+      "speedRank": 3,
+      "contextWindow": 1048576,
+      "rpmLimit": 15,
+      "rpdLimit": 1000,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": true,
+      "supportsReasoning": true,
+      "tags": [
+        "strong",
+        "free"
+      ],
+      "origInputPricePer1M": 0,
+      "origOutputPricePer1M": 0
+    },
+    {
+      "platform": "xkiro",
+      "modelId": "qwen/qwen3-vl-plus:free",
+      "displayName": "Qwen3 VL Plus (Free)",
+      "intelligenceRank": 3,
+      "speedRank": 3,
+      "contextWindow": 262144,
+      "rpmLimit": 15,
+      "rpdLimit": 1000,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": true,
+      "supportsReasoning": true,
+      "tags": [
+        "strong",
+        "free"
+      ],
+      "origInputPricePer1M": 0,
+      "origOutputPricePer1M": 0
+    },
+    {
+      "platform": "xkiro",
+      "modelId": "qwen/qwen3-omni-flash:free",
+      "displayName": "Qwen3 Omni Flash (Free)",
+      "intelligenceRank": 4,
+      "speedRank": 2,
+      "contextWindow": 262144,
+      "rpmLimit": 15,
+      "rpdLimit": 1000,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": true,
+      "supportsReasoning": true,
+      "tags": [
+        "mid",
+        "free"
+      ],
+      "origInputPricePer1M": 0,
+      "origOutputPricePer1M": 0
     },
     {
       "platform": "ollama",
@@ -2512,8 +2991,8 @@
         "mid",
         "free"
       ],
-      "origInputPricePer1M": 0.07,
-      "origOutputPricePer1M": 0.21
+      "origInputPricePer1M": 0.02,
+      "origOutputPricePer1M": 0.09
     },
     {
       "platform": "airforce",
@@ -3656,6 +4135,46 @@
       "origOutputPricePer1M": 4.125
     },
     {
+      "platform": "nararouter",
+      "modelId": "muse-spark-1.2-contributor-free",
+      "displayName": "Muse Spark 1.2 Contributor",
+      "intelligenceRank": 2,
+      "speedRank": 3,
+      "contextWindow": 1000000,
+      "rpmLimit": 15,
+      "rpdLimit": 1000,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": true,
+      "supportsReasoning": true,
+      "tags": [
+        "frontier",
+        "free"
+      ],
+      "origInputPricePer1M": 0.1,
+      "origOutputPricePer1M": 0.2
+    },
+    {
+      "platform": "nararouter",
+      "modelId": "minimax-m3-free",
+      "displayName": "Minimax M3 Free",
+      "intelligenceRank": 2,
+      "speedRank": 3,
+      "contextWindow": 1000000,
+      "rpmLimit": 15,
+      "rpdLimit": 1000,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": true,
+      "supportsReasoning": true,
+      "tags": [
+        "strong",
+        "free"
+      ],
+      "origInputPricePer1M": 0.45,
+      "origOutputPricePer1M": 1.2
+    },
+    {
       "platform": "orcarouter",
       "modelId": "z-ai/glm-5.3-flash-free",
       "displayName": "Z.ai: GLM 5.3 Flash (Free)",
@@ -3676,46 +4195,6 @@
       "origOutputPricePer1M": 0.0002
     },
     {
-      "platform": "airforce",
-      "modelId": "llama-instant",
-      "displayName": "Llama Instant",
-      "intelligenceRank": 4,
-      "speedRank": 2,
-      "contextWindow": 32768,
-      "rpmLimit": 1,
-      "rpdLimit": 1000,
-      "monthlyTokenBudget": "",
-      "supportsTools": true,
-      "supportsVision": false,
-      "supportsReasoning": false,
-      "tags": [
-        "small",
-        "free"
-      ],
-      "origInputPricePer1M": 0,
-      "origOutputPricePer1M": 0
-    },
-    {
-      "platform": "experientiallabs",
-      "modelId": "deepseek-v4.1-flash",
-      "displayName": "DeepSeek V4.1 Flash",
-      "intelligenceRank": 1,
-      "speedRank": 2,
-      "contextWindow": 1048576,
-      "rpmLimit": 13,
-      "rpdLimit": 3409,
-      "monthlyTokenBudget": "",
-      "supportsTools": true,
-      "supportsVision": true,
-      "supportsReasoning": true,
-      "tags": [
-        "strong",
-        "free"
-      ],
-      "origInputPricePer1M": 0.3,
-      "origOutputPricePer1M": 1.2
-    },
-    {
       "platform": "ollama",
       "modelId": "deepseek-v4.1-flash",
       "displayName": "DeepSeek V4.1 Flash",
@@ -3734,186 +4213,6 @@
       ],
       "origInputPricePer1M": 0.3,
       "origOutputPricePer1M": 1.2
-    },
-    {
-      "platform": "dreamprompting",
-      "modelId": "groq/openai/gpt-oss-120b",
-      "displayName": "GPT-OSS 120B (Groq)",
-      "intelligenceRank": 2,
-      "speedRank": 4,
-      "contextWindow": 131072,
-      "rpmLimit": 100,
-      "rpdLimit": 5000,
-      "monthlyTokenBudget": "",
-      "supportsTools": true,
-      "supportsVision": false,
-      "supportsReasoning": true,
-      "tags": [
-        "mid",
-        "free"
-      ],
-      "origInputPricePer1M": 0,
-      "origOutputPricePer1M": 0
-    },
-    {
-      "platform": "dreamprompting",
-      "modelId": "groq/openai/gpt-oss-20b",
-      "displayName": "GPT-OSS 20B (Groq)",
-      "intelligenceRank": 4,
-      "speedRank": 3,
-      "contextWindow": 131072,
-      "rpmLimit": 100,
-      "rpdLimit": 5000,
-      "monthlyTokenBudget": "",
-      "supportsTools": true,
-      "supportsVision": false,
-      "supportsReasoning": true,
-      "tags": [
-        "mid",
-        "free"
-      ],
-      "origInputPricePer1M": 0,
-      "origOutputPricePer1M": 0
-    },
-    {
-      "platform": "dreamprompting",
-      "modelId": "mistral/mistral-small-latest",
-      "displayName": "Mistral Small Latest (Mistral)",
-      "intelligenceRank": 3,
-      "speedRank": 2,
-      "contextWindow": 256000,
-      "rpmLimit": 100,
-      "rpdLimit": 5000,
-      "monthlyTokenBudget": "",
-      "supportsTools": true,
-      "supportsVision": true,
-      "supportsReasoning": true,
-      "tags": [
-        "mid",
-        "free"
-      ],
-      "origInputPricePer1M": 0,
-      "origOutputPricePer1M": 0
-    },
-    {
-      "platform": "dreamprompting",
-      "modelId": "mistral/open-mistral-nemo",
-      "displayName": "Mistral Nemo (Mistral)",
-      "intelligenceRank": 5,
-      "speedRank": 3,
-      "contextWindow": 128000,
-      "rpmLimit": 100,
-      "rpdLimit": 5000,
-      "monthlyTokenBudget": "",
-      "supportsTools": true,
-      "supportsVision": false,
-      "supportsReasoning": false,
-      "tags": [
-        "small",
-        "free"
-      ],
-      "origInputPricePer1M": 0,
-      "origOutputPricePer1M": 0
-    },
-    {
-      "platform": "dreamprompting",
-      "modelId": "cohere/command-r-08-2024",
-      "displayName": "Command R (Cohere)",
-      "intelligenceRank": 3,
-      "speedRank": 3,
-      "contextWindow": 128000,
-      "rpmLimit": 100,
-      "rpdLimit": 5000,
-      "monthlyTokenBudget": "",
-      "supportsTools": true,
-      "supportsVision": false,
-      "supportsReasoning": false,
-      "tags": [
-        "small",
-        "free"
-      ],
-      "origInputPricePer1M": 0,
-      "origOutputPricePer1M": 0
-    },
-    {
-      "platform": "dreamprompting",
-      "modelId": "openrouter/nvidia/nemotron-3-super-120b-a12b:free",
-      "displayName": "Nemotron 3 Super 120B A12B (OpenRouter)",
-      "intelligenceRank": 2,
-      "speedRank": 4,
-      "contextWindow": 262144,
-      "rpmLimit": 100,
-      "rpdLimit": 5000,
-      "monthlyTokenBudget": "",
-      "supportsTools": true,
-      "supportsVision": false,
-      "supportsReasoning": true,
-      "tags": [
-        "mid",
-        "free"
-      ],
-      "origInputPricePer1M": 0,
-      "origOutputPricePer1M": 0
-    },
-    {
-      "platform": "dreamprompting",
-      "modelId": "cloudflare/@cf/meta/llama-3.3-70b-instruct-fp8-fast",
-      "displayName": "Llama 3.3 70B Instruct FP8 Fast (Cloudflare)",
-      "intelligenceRank": 3,
-      "speedRank": 4,
-      "contextWindow": 24000,
-      "rpmLimit": 100,
-      "rpdLimit": 5000,
-      "monthlyTokenBudget": "",
-      "supportsTools": true,
-      "supportsVision": false,
-      "supportsReasoning": false,
-      "tags": [
-        "small",
-        "free"
-      ],
-      "origInputPricePer1M": 0,
-      "origOutputPricePer1M": 0
-    },
-    {
-      "platform": "dreamprompting",
-      "modelId": "cloudflare/@cf/ibm-granite/granite-4.0-h-micro",
-      "displayName": "Granite 4.0 H Micro (Cloudflare)",
-      "intelligenceRank": 3,
-      "speedRank": 3,
-      "contextWindow": 131000,
-      "rpmLimit": 100,
-      "rpdLimit": 5000,
-      "monthlyTokenBudget": "",
-      "supportsTools": true,
-      "supportsVision": false,
-      "supportsReasoning": false,
-      "tags": [
-        "small",
-        "free"
-      ],
-      "origInputPricePer1M": 0,
-      "origOutputPricePer1M": 0
-    },
-    {
-      "platform": "dreamprompting",
-      "modelId": "cloudflare/@cf/openai/gpt-oss-120b",
-      "displayName": "GPT-OSS 120B (Cloudflare)",
-      "intelligenceRank": 2,
-      "speedRank": 4,
-      "contextWindow": 128000,
-      "rpmLimit": 100,
-      "rpdLimit": 5000,
-      "monthlyTokenBudget": "",
-      "supportsTools": true,
-      "supportsVision": false,
-      "supportsReasoning": true,
-      "tags": [
-        "mid",
-        "free"
-      ],
-      "origInputPricePer1M": 0,
-      "origOutputPricePer1M": 0
     },
     {
       "platform": "modelscope",
@@ -4111,26 +4410,6 @@
       "supportsReasoning": true,
       "tags": [
         "strong",
-        "free"
-      ],
-      "origInputPricePer1M": 0,
-      "origOutputPricePer1M": 0
-    },
-    {
-      "platform": "aihubmix",
-      "modelId": "coding-kimi-k3-free",
-      "displayName": "Coding Kimi K3",
-      "intelligenceRank": 1,
-      "speedRank": 3,
-      "contextWindow": 1048576,
-      "rpmLimit": 5,
-      "rpdLimit": 100,
-      "monthlyTokenBudget": "",
-      "supportsTools": true,
-      "supportsVision": true,
-      "supportsReasoning": true,
-      "tags": [
-        "frontier",
         "free"
       ],
       "origInputPricePer1M": 0,
@@ -4398,26 +4677,6 @@
     },
     {
       "platform": "aihubmix",
-      "modelId": "k2.6-code-preview-free",
-      "displayName": "K2.6 Code Preview",
-      "intelligenceRank": 3,
-      "speedRank": 3,
-      "contextWindow": 262144,
-      "rpmLimit": 5,
-      "rpdLimit": 500,
-      "monthlyTokenBudget": "",
-      "supportsTools": true,
-      "supportsVision": true,
-      "supportsReasoning": true,
-      "tags": [
-        "strong",
-        "free"
-      ],
-      "origInputPricePer1M": 0,
-      "origOutputPricePer1M": 0
-    },
-    {
-      "platform": "aihubmix",
       "modelId": "qwen3.6-plus-preview-free",
       "displayName": "Qwen3.6 Plus Preview",
       "intelligenceRank": 2,
@@ -4451,26 +4710,6 @@
       "supportsReasoning": true,
       "tags": [
         "mid",
-        "free"
-      ],
-      "origInputPricePer1M": 0,
-      "origOutputPricePer1M": 0
-    },
-    {
-      "platform": "aihubmix",
-      "modelId": "kimi-for-coding-free",
-      "displayName": "Kimi For Coding",
-      "intelligenceRank": 3,
-      "speedRank": 3,
-      "contextWindow": 256000,
-      "rpmLimit": 5,
-      "rpdLimit": 500,
-      "monthlyTokenBudget": "",
-      "supportsTools": true,
-      "supportsVision": true,
-      "supportsReasoning": true,
-      "tags": [
-        "strong",
         "free"
       ],
       "origInputPricePer1M": 0,
@@ -4528,26 +4767,6 @@
       "monthlyTokenBudget": "",
       "supportsTools": true,
       "supportsVision": false,
-      "supportsReasoning": true,
-      "tags": [
-        "mid",
-        "free"
-      ],
-      "origInputPricePer1M": 0,
-      "origOutputPricePer1M": 0
-    },
-    {
-      "platform": "nous",
-      "modelId": "stepfun/step-3.7-flash:free",
-      "displayName": "Step 3.7 Flash",
-      "intelligenceRank": 2,
-      "speedRank": 2,
-      "contextWindow": 256000,
-      "rpmLimit": 50,
-      "rpdLimit": 1000,
-      "monthlyTokenBudget": "",
-      "supportsTools": true,
-      "supportsVision": true,
       "supportsReasoning": true,
       "tags": [
         "mid",
@@ -4658,23 +4877,23 @@
       "origOutputPricePer1M": 0.35
     },
     {
-      "platform": "experientiallabs",
-      "modelId": "jev-latest",
-      "displayName": "Jev",
+      "platform": "xkiro",
+      "modelId": "qwen/qwen3.7-flash:free",
+      "displayName": "Qwen3.7 Flash",
       "intelligenceRank": 3,
-      "speedRank": 3,
-      "contextWindow": 32000,
+      "speedRank": 2,
+      "contextWindow": 1000000,
       "rpmLimit": 15,
       "rpdLimit": 1000,
       "monthlyTokenBudget": "",
       "supportsTools": true,
-      "supportsVision": false,
+      "supportsVision": true,
       "supportsReasoning": true,
       "tags": [
-        "strong",
+        "mid",
         "free"
       ],
-      "origInputPricePer1M": 0.042,
+      "origInputPricePer1M": 0,
       "origOutputPricePer1M": 0
     },
     {
@@ -4718,20 +4937,20 @@
       "origOutputPricePer1M": 0
     },
     {
-      "platform": "tokenrouter",
-      "modelId": "stealth/union-alpha",
-      "displayName": "Union Alpha",
+      "platform": "xkiro",
+      "modelId": "qwen/qwen3.8-omni-flash:free",
+      "displayName": "Qwen3.8 Omni Flash",
       "intelligenceRank": 3,
-      "speedRank": 3,
-      "contextWindow": 262144,
+      "speedRank": 2,
+      "contextWindow": 1000000,
       "rpmLimit": 15,
       "rpdLimit": 1000,
       "monthlyTokenBudget": "",
       "supportsTools": true,
       "supportsVision": true,
-      "supportsReasoning": false,
+      "supportsReasoning": true,
       "tags": [
-        "unknown",
+        "mid",
         "free"
       ],
       "origInputPricePer1M": 0,
@@ -4836,26 +5055,6 @@
       ],
       "origInputPricePer1M": 0.155,
       "origOutputPricePer1M": 0.31
-    },
-    {
-      "platform": "experientiallabs",
-      "modelId": "gpt-6-luna",
-      "displayName": "GPT-6 Luna",
-      "intelligenceRank": 2,
-      "speedRank": 3,
-      "contextWindow": 1050000,
-      "rpmLimit": 60,
-      "rpdLimit": 5000,
-      "monthlyTokenBudget": "",
-      "supportsTools": true,
-      "supportsVision": true,
-      "supportsReasoning": true,
-      "tags": [
-        "frontier",
-        "free"
-      ],
-      "origInputPricePer1M": 0.1,
-      "origOutputPricePer1M": 0.5
     },
     {
       "platform": "tokenharbor",
@@ -5138,6 +5337,66 @@
       "origOutputPricePer1M": 0
     },
     {
+      "platform": "routeway",
+      "modelId": "deepseek-v4-flash:free",
+      "displayName": "DeepSeek V4 Flash",
+      "intelligenceRank": 2,
+      "speedRank": 2,
+      "contextWindow": 42000,
+      "rpmLimit": 5,
+      "rpdLimit": 200,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": false,
+      "supportsReasoning": true,
+      "tags": [
+        "strong",
+        "free"
+      ],
+      "origInputPricePer1M": 0,
+      "origOutputPricePer1M": 0
+    },
+    {
+      "platform": "routeway",
+      "modelId": "minimax-m2.7:free",
+      "displayName": "MiniMax M2.7",
+      "intelligenceRank": 2,
+      "speedRank": 3,
+      "contextWindow": 42000,
+      "rpmLimit": 5,
+      "rpdLimit": 200,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": false,
+      "supportsReasoning": true,
+      "tags": [
+        "strong",
+        "free"
+      ],
+      "origInputPricePer1M": 0,
+      "origOutputPricePer1M": 0
+    },
+    {
+      "platform": "routeway",
+      "modelId": "muse-glimmer-30b:free",
+      "displayName": "Muse Glimmer 30B",
+      "intelligenceRank": 3,
+      "speedRank": 4,
+      "contextWindow": 131072,
+      "rpmLimit": 5,
+      "rpdLimit": 200,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": true,
+      "supportsReasoning": true,
+      "tags": [
+        "mid",
+        "free"
+      ],
+      "origInputPricePer1M": 0,
+      "origOutputPricePer1M": 0
+    },
+    {
       "platform": "meganova",
       "modelId": "meganova-ai/manta-mini-1.0",
       "displayName": "Manta-Mini-1.0",
@@ -5198,24 +5457,84 @@
       "origOutputPricePer1M": 0
     },
     {
-      "platform": "typhoon",
-      "modelId": "typhoon-v2.5-30b-a3b-instruct",
-      "displayName": "typhoon-v2.5-30b-a3b-instruct",
-      "intelligenceRank": 3,
+      "platform": "freeinference",
+      "modelId": "glm-5.3-flash",
+      "displayName": "GLM-5.3 Flash",
+      "intelligenceRank": 1,
+      "speedRank": 2,
+      "contextWindow": 1000000,
+      "rpmLimit": 15,
+      "rpdLimit": 1000,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": true,
+      "supportsReasoning": true,
+      "tags": [
+        "strong",
+        "free"
+      ],
+      "origInputPricePer1M": 0.3,
+      "origOutputPricePer1M": 1
+    },
+    {
+      "platform": "freeinference",
+      "modelId": "minimax-m3",
+      "displayName": "MiniMax M3",
+      "intelligenceRank": 2,
+      "speedRank": 3,
+      "contextWindow": 1048576,
+      "rpmLimit": 15,
+      "rpdLimit": 1000,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": true,
+      "supportsReasoning": true,
+      "tags": [
+        "strong",
+        "free"
+      ],
+      "origInputPricePer1M": 0.5,
+      "origOutputPricePer1M": 2
+    },
+    {
+      "platform": "freeinference",
+      "modelId": "qwen3.6-35b",
+      "displayName": "Qwen3.6 35B (high speed)",
+      "intelligenceRank": 2,
       "speedRank": 4,
-      "contextWindow": 256000,
-      "rpmLimit": 200,
+      "contextWindow": 262144,
+      "rpmLimit": 15,
+      "rpdLimit": 1000,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": true,
+      "supportsReasoning": false,
+      "tags": [
+        "mid",
+        "free"
+      ],
+      "origInputPricePer1M": 0.08,
+      "origOutputPricePer1M": 0.28
+    },
+    {
+      "platform": "freeinference",
+      "modelId": "deepseek-v4-flash",
+      "displayName": "DeepSeek V4 Flash (high speed)",
+      "intelligenceRank": 1,
+      "speedRank": 2,
+      "contextWindow": 1000000,
+      "rpmLimit": 15,
       "rpdLimit": 1000,
       "monthlyTokenBudget": "",
       "supportsTools": true,
       "supportsVision": false,
       "supportsReasoning": true,
       "tags": [
-        "small",
+        "strong",
         "free"
       ],
-      "origInputPricePer1M": 0,
-      "origOutputPricePer1M": 0
+      "origInputPricePer1M": 0.44,
+      "origOutputPricePer1M": 1.32
     },
     {
       "platform": "llmtr",
@@ -5298,12 +5617,52 @@
       "origOutputPricePer1M": 2.5
     },
     {
-      "platform": "xkiro",
-      "modelId": "stealth/big-pickle",
-      "displayName": "Big Pickle (Free)",
+      "platform": "nararouter",
+      "modelId": "agnes-3-flash",
+      "displayName": "Agnes 3 Flash",
+      "intelligenceRank": 4,
+      "speedRank": 2,
+      "contextWindow": 512000,
+      "rpmLimit": 15,
+      "rpdLimit": 1000,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": true,
+      "supportsReasoning": true,
+      "tags": [
+        "strong",
+        "free"
+      ],
+      "origInputPricePer1M": 0,
+      "origOutputPricePer1M": 0
+    },
+    {
+      "platform": "nararouter",
+      "modelId": "ling-3.0-flash-sante-free",
+      "displayName": "Ling 3.0 Flash Sante Free",
       "intelligenceRank": 3,
+      "speedRank": 2,
+      "contextWindow": 262000,
+      "rpmLimit": 15,
+      "rpdLimit": 1000,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": false,
+      "supportsReasoning": true,
+      "tags": [
+        "mid",
+        "free"
+      ],
+      "origInputPricePer1M": 0,
+      "origOutputPricePer1M": 0
+    },
+    {
+      "platform": "nararouter",
+      "modelId": "longcat-2.5",
+      "displayName": "LongCat 2.5",
+      "intelligenceRank": 2,
       "speedRank": 3,
-      "contextWindow": 200000,
+      "contextWindow": 1000000,
       "rpmLimit": 15,
       "rpdLimit": 1000,
       "monthlyTokenBudget": "",
@@ -5318,40 +5677,100 @@
       "origOutputPricePer1M": 0
     },
     {
-      "platform": "nous",
-      "modelId": "upstage/solar-mini4:free",
-      "displayName": "Upstage: Solar Mini 4",
-      "intelligenceRank": 3,
+      "platform": "nararouter",
+      "modelId": "nemotron-3-super-free",
+      "displayName": "Nemotron 3 Super Free",
+      "intelligenceRank": 2,
       "speedRank": 3,
-      "contextWindow": 524288,
-      "rpmLimit": 50,
+      "contextWindow": 262000,
+      "rpmLimit": 15,
       "rpdLimit": 1000,
       "monthlyTokenBudget": "",
       "supportsTools": true,
       "supportsVision": false,
       "supportsReasoning": true,
       "tags": [
-        "small",
+        "mid",
         "free"
       ],
       "origInputPricePer1M": 0,
       "origOutputPricePer1M": 0
     },
     {
-      "platform": "experientiallabs",
-      "modelId": "clef",
-      "displayName": "Clef",
-      "intelligenceRank": 3,
-      "speedRank": 3,
-      "contextWindow": 131072,
+      "platform": "nararouter",
+      "modelId": "nemotron-3-ultra-free",
+      "displayName": "Nemotron 3 Ultra Free",
+      "intelligenceRank": 1,
+      "speedRank": 4,
+      "contextWindow": 1000000,
       "rpmLimit": 15,
       "rpdLimit": 1000,
       "monthlyTokenBudget": "",
       "supportsTools": true,
       "supportsVision": false,
-      "supportsReasoning": false,
+      "supportsReasoning": true,
       "tags": [
-        "unknown",
+        "mid",
+        "free"
+      ],
+      "origInputPricePer1M": 0,
+      "origOutputPricePer1M": 0
+    },
+    {
+      "platform": "nararouter",
+      "modelId": "nemotron-3.5-lightning-free",
+      "displayName": "Nemotron 3.5 Lightning",
+      "intelligenceRank": 2,
+      "speedRank": 3,
+      "contextWindow": 1000000,
+      "rpmLimit": 15,
+      "rpdLimit": 1000,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": false,
+      "supportsReasoning": true,
+      "tags": [
+        "mid",
+        "free"
+      ],
+      "origInputPricePer1M": 0.07,
+      "origOutputPricePer1M": 0.2
+    },
+    {
+      "platform": "nararouter",
+      "modelId": "space-bunny-alpha",
+      "displayName": "Space Bunny Alpha",
+      "intelligenceRank": 2,
+      "speedRank": 3,
+      "contextWindow": 1000000,
+      "rpmLimit": 15,
+      "rpdLimit": 1000,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": true,
+      "supportsReasoning": true,
+      "tags": [
+        "frontier",
+        "free"
+      ],
+      "origInputPricePer1M": 0,
+      "origOutputPricePer1M": 0
+    },
+    {
+      "platform": "nararouter",
+      "modelId": "space-bunny-alpha-bynara",
+      "displayName": "Space Bunny Alpha byNara",
+      "intelligenceRank": 2,
+      "speedRank": 3,
+      "contextWindow": 1000000,
+      "rpmLimit": 15,
+      "rpdLimit": 1000,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": true,
+      "supportsReasoning": true,
+      "tags": [
+        "frontier",
         "free"
       ],
       "origInputPricePer1M": 0,
@@ -5398,26 +5817,6 @@
       "origOutputPricePer1M": 0
     },
     {
-      "platform": "experientiallabs",
-      "modelId": "gpt-6-luna-decisions",
-      "displayName": "GPT-6 Luna Decisions",
-      "intelligenceRank": 3,
-      "speedRank": 3,
-      "contextWindow": 922000,
-      "rpmLimit": 15,
-      "rpdLimit": 1000,
-      "monthlyTokenBudget": "",
-      "supportsTools": true,
-      "supportsVision": true,
-      "supportsReasoning": false,
-      "tags": [
-        "unknown",
-        "free"
-      ],
-      "origInputPricePer1M": 0,
-      "origOutputPricePer1M": 0
-    },
-    {
       "platform": "kilo",
       "modelId": "stealth/glyph-cluster",
       "displayName": "Stealth: Glyph Cluster (free)",
@@ -5438,20 +5837,40 @@
       "origOutputPricePer1M": 0
     },
     {
-      "platform": "kenari",
-      "modelId": "solar-mini4:free",
-      "displayName": "solar-mini4:free",
+      "platform": "nararouter",
+      "modelId": "ling-3.0-flash-fin-free",
+      "displayName": "Ling 3.0 Flash Fin Free",
       "intelligenceRank": 3,
-      "speedRank": 3,
-      "contextWindow": 524288,
-      "rpmLimit": 5,
-      "rpdLimit": 50,
+      "speedRank": 2,
+      "contextWindow": 262000,
+      "rpmLimit": 15,
+      "rpdLimit": 1000,
       "monthlyTokenBudget": "",
       "supportsTools": true,
       "supportsVision": false,
       "supportsReasoning": true,
       "tags": [
-        "small",
+        "mid",
+        "free"
+      ],
+      "origInputPricePer1M": 0,
+      "origOutputPricePer1M": 0
+    },
+    {
+      "platform": "nararouter",
+      "modelId": "exo-stealh",
+      "displayName": "Exo Stealh",
+      "intelligenceRank": 2,
+      "speedRank": 3,
+      "contextWindow": 1000000,
+      "rpmLimit": 15,
+      "rpdLimit": 1000,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": true,
+      "supportsReasoning": true,
+      "tags": [
+        "frontier",
         "free"
       ],
       "origInputPricePer1M": 0,
@@ -5735,66 +6154,6 @@
       "origOutputPricePer1M": 3
     },
     {
-      "platform": "opencode",
-      "modelId": "beam-free",
-      "displayName": "Beam 1.0",
-      "intelligenceRank": 2,
-      "speedRank": 3,
-      "contextWindow": 1048576,
-      "rpmLimit": 15,
-      "rpdLimit": 1000,
-      "monthlyTokenBudget": "",
-      "supportsTools": true,
-      "supportsVision": false,
-      "supportsReasoning": true,
-      "tags": [
-        "strong",
-        "free"
-      ],
-      "origInputPricePer1M": 1,
-      "origOutputPricePer1M": 3
-    },
-    {
-      "platform": "kilo",
-      "modelId": "reflection/beam-free",
-      "displayName": "Beam 1.0",
-      "intelligenceRank": 2,
-      "speedRank": 3,
-      "contextWindow": 1048576,
-      "rpmLimit": 3,
-      "rpdLimit": 4800,
-      "monthlyTokenBudget": "",
-      "supportsTools": true,
-      "supportsVision": false,
-      "supportsReasoning": true,
-      "tags": [
-        "strong",
-        "free"
-      ],
-      "origInputPricePer1M": 0,
-      "origOutputPricePer1M": 0
-    },
-    {
-      "platform": "kenari",
-      "modelId": "beam-1-0:free",
-      "displayName": "Beam 1.0",
-      "intelligenceRank": 3,
-      "speedRank": 3,
-      "contextWindow": 262144,
-      "rpmLimit": 5,
-      "rpdLimit": 50,
-      "monthlyTokenBudget": "",
-      "supportsTools": true,
-      "supportsVision": false,
-      "supportsReasoning": true,
-      "tags": [
-        "strong",
-        "free"
-      ],
-      "origInputPricePer1M": 0,
-      "origOutputPricePer1M": 0
-    },
-    {
       "platform": "ollama",
       "modelId": "deepseek-v4.1-flash:1017",
       "displayName": "DeepSeek V4.1 Flash 1017",
@@ -5856,26 +6215,6 @@
     },
     {
       "platform": "bazaarlink",
-      "modelId": "beam-free",
-      "displayName": "Beam 1.0",
-      "intelligenceRank": 2,
-      "speedRank": 3,
-      "contextWindow": 1048576,
-      "rpmLimit": 10,
-      "rpdLimit": 60,
-      "monthlyTokenBudget": "",
-      "supportsTools": true,
-      "supportsVision": false,
-      "supportsReasoning": true,
-      "tags": [
-        "strong",
-        "free"
-      ],
-      "origInputPricePer1M": 0,
-      "origOutputPricePer1M": 0
-    },
-    {
-      "platform": "bazaarlink",
       "modelId": "nemotron-3.5-lightning-free",
       "displayName": "Nemotron 3.5 Lightning",
       "intelligenceRank": 2,
@@ -5913,26 +6252,6 @@
       ],
       "origInputPricePer1M": 0,
       "origOutputPricePer1M": 0
-    },
-    {
-      "platform": "bazaarlink",
-      "modelId": "reflection/beam-free:free",
-      "displayName": "Beam 1.0",
-      "intelligenceRank": 2,
-      "speedRank": 3,
-      "contextWindow": 1048576,
-      "rpmLimit": 10,
-      "rpdLimit": 60,
-      "monthlyTokenBudget": "",
-      "supportsTools": true,
-      "supportsVision": false,
-      "supportsReasoning": true,
-      "tags": [
-        "strong",
-        "free"
-      ],
-      "origInputPricePer1M": 0.3,
-      "origOutputPricePer1M": 1
     },
     {
       "platform": "bazaarlink",
@@ -5975,62 +6294,24 @@
       "origOutputPricePer1M": 0
     },
     {
-      "platform": "opencode",
-      "modelId": "flint-40b-free",
-      "displayName": "Flint 40B Free",
+      "platform": "nararouter",
+      "modelId": "minimax-m3.1-flash:free",
+      "displayName": "MiniMax M3.1 Flash Free",
       "intelligenceRank": 3,
-      "speedRank": 4,
-      "contextWindow": 32768,
+      "speedRank": 2,
+      "contextWindow": 1000000,
       "rpmLimit": 15,
       "rpdLimit": 1000,
       "monthlyTokenBudget": "",
       "supportsTools": true,
-      "supportsVision": false,
-      "supportsReasoning": false,
-      "tags": [
-        "unknown",
-        "free"
-      ]
-    },
-    {
-      "platform": "openrouter",
-      "modelId": "recursive/flint-v1.0:free",
-      "displayName": "Recursive: Flint (free)",
-      "intelligenceRank": 3,
-      "speedRank": 3,
-      "contextWindow": 262144,
-      "rpmLimit": 20,
-      "rpdLimit": 50,
-      "monthlyTokenBudget": "",
-      "supportsTools": true,
-      "supportsVision": false,
+      "supportsVision": true,
       "supportsReasoning": true,
       "tags": [
-        "unknown",
+        "strong",
         "free"
       ],
-      "origInputPricePer1M": 0,
-      "origOutputPricePer1M": 0
-    },
-    {
-      "platform": "kilo",
-      "modelId": "recursive/flint-v1.0:free",
-      "displayName": "Recursive: Flint (free)",
-      "intelligenceRank": 3,
-      "speedRank": 3,
-      "contextWindow": 262144,
-      "rpmLimit": 3,
-      "rpdLimit": 4800,
-      "monthlyTokenBudget": "",
-      "supportsTools": true,
-      "supportsVision": false,
-      "supportsReasoning": true,
-      "tags": [
-        "unknown",
-        "free"
-      ],
-      "origInputPricePer1M": 0,
-      "origOutputPricePer1M": 0
+      "origInputPricePer1M": 0.15,
+      "origOutputPricePer1M": 0.6
     },
     {
       "platform": "nvidia",
@@ -6133,44 +6414,24 @@
       "origOutputPricePer1M": 0
     },
     {
-      "platform": "dreamprompting",
-      "modelId": "openrouter/google/gemma-4-26b-a4b-it:free",
-      "displayName": "Google: Gemma 4 26B A4B  (free)",
-      "intelligenceRank": 3,
-      "speedRank": 3,
-      "contextWindow": 256000,
-      "rpmLimit": 100,
-      "rpdLimit": 5000,
+      "platform": "routeway",
+      "modelId": "deepseek-v4.1-flash:free",
+      "displayName": "DeepSeek V4.1 Flash",
+      "intelligenceRank": 2,
+      "speedRank": 2,
+      "contextWindow": 42000,
+      "rpmLimit": 5,
+      "rpdLimit": 200,
       "monthlyTokenBudget": "",
       "supportsTools": true,
       "supportsVision": false,
-      "supportsReasoning": false,
+      "supportsReasoning": true,
       "tags": [
         "strong",
         "free"
       ],
-      "origInputPricePer1M": 0.098,
-      "origOutputPricePer1M": 0.334
-    },
-    {
-      "platform": "nvidia",
-      "modelId": "mistralai/mistral-large-4-1t-a52b",
-      "displayName": "Mistral Large 4 1T A52b",
-      "intelligenceRank": 2,
-      "speedRank": 4,
-      "contextWindow": 32768,
-      "rpmLimit": 40,
-      "rpdLimit": 1000,
-      "monthlyTokenBudget": "",
-      "supportsTools": true,
-      "supportsVision": false,
-      "supportsReasoning": false,
-      "tags": [
-        "unknown",
-        "free"
-      ],
-      "origInputPricePer1M": 0,
-      "origOutputPricePer1M": 0
+      "origInputPricePer1M": 0.3,
+      "origOutputPricePer1M": 1.2
     },
     {
       "platform": "routeway",
@@ -6332,26 +6593,6 @@
     },
     {
       "platform": "naga",
-      "modelId": "recursive/flint-v1.0:free",
-      "displayName": "Flint",
-      "intelligenceRank": 3,
-      "speedRank": 3,
-      "contextWindow": 262144,
-      "rpmLimit": 10,
-      "rpdLimit": 100,
-      "monthlyTokenBudget": "",
-      "supportsTools": true,
-      "supportsVision": false,
-      "supportsReasoning": true,
-      "tags": [
-        "unknown",
-        "free"
-      ],
-      "origInputPricePer1M": 0,
-      "origOutputPricePer1M": 0
-    },
-    {
-      "platform": "naga",
       "modelId": "nvidia/nemotron-3.5-super-vl:free",
       "displayName": "Nemotron 3.5 Super VL",
       "intelligenceRank": 2,
@@ -6369,26 +6610,6 @@
       ],
       "origInputPricePer1M": 0.1,
       "origOutputPricePer1M": 0.4
-    },
-    {
-      "platform": "naga",
-      "modelId": "dots-studio/dots-3-note-preview:free",
-      "displayName": "Dots3 Note Preview (free)",
-      "intelligenceRank": 3,
-      "speedRank": 3,
-      "contextWindow": 512000,
-      "rpmLimit": 10,
-      "rpdLimit": 100,
-      "monthlyTokenBudget": "",
-      "supportsTools": true,
-      "supportsVision": true,
-      "supportsReasoning": true,
-      "tags": [
-        "strong",
-        "free"
-      ],
-      "origInputPricePer1M": 0,
-      "origOutputPricePer1M": 0
     },
     {
       "platform": "naga",
@@ -6489,46 +6710,6 @@
       "origOutputPricePer1M": 0.4
     },
     {
-      "platform": "naga",
-      "modelId": "google/gemini-2.5-flash:free",
-      "displayName": "Gemini 2.5 Flash (Free)",
-      "intelligenceRank": 3,
-      "speedRank": 2,
-      "contextWindow": 1000000,
-      "rpmLimit": 10,
-      "rpdLimit": 100,
-      "monthlyTokenBudget": "",
-      "supportsTools": true,
-      "supportsVision": true,
-      "supportsReasoning": false,
-      "tags": [
-        "mid",
-        "free"
-      ],
-      "origInputPricePer1M": 0.3,
-      "origOutputPricePer1M": 2.5
-    },
-    {
-      "platform": "llmtr",
-      "modelId": "lgai/k-exaone-2.5",
-      "displayName": "K-EXAONE 2.5",
-      "intelligenceRank": 3,
-      "speedRank": 3,
-      "contextWindow": 524288,
-      "rpmLimit": 15,
-      "rpdLimit": 1000,
-      "monthlyTokenBudget": "",
-      "supportsTools": true,
-      "supportsVision": false,
-      "supportsReasoning": true,
-      "tags": [
-        "unknown",
-        "free"
-      ],
-      "origInputPricePer1M": 0,
-      "origOutputPricePer1M": 0
-    },
-    {
       "platform": "google",
       "modelId": "gemini-4-carbon",
       "displayName": "Gemini 4 Carbon",
@@ -6549,46 +6730,6 @@
       "origOutputPricePer1M": 10
     },
     {
-      "platform": "kilo",
-      "modelId": "baidu/ernie-5.5-flash-preview:free",
-      "displayName": "Baidu: ERNIE-5.5-Flash-Preview (free)",
-      "intelligenceRank": 3,
-      "speedRank": 2,
-      "contextWindow": 1024000,
-      "rpmLimit": 3,
-      "rpdLimit": 4800,
-      "monthlyTokenBudget": "",
-      "supportsTools": true,
-      "supportsVision": false,
-      "supportsReasoning": true,
-      "tags": [
-        "unknown",
-        "free"
-      ],
-      "origInputPricePer1M": 0.28,
-      "origOutputPricePer1M": 1.13
-    },
-    {
-      "platform": "naga",
-      "modelId": "baidu/ernie-5.5-flash-preview:free",
-      "displayName": "ERNIE-5.5-Flash-Preview",
-      "intelligenceRank": 3,
-      "speedRank": 2,
-      "contextWindow": 1024000,
-      "rpmLimit": 10,
-      "rpdLimit": 100,
-      "monthlyTokenBudget": "",
-      "supportsTools": true,
-      "supportsVision": false,
-      "supportsReasoning": true,
-      "tags": [
-        "unknown",
-        "free"
-      ],
-      "origInputPricePer1M": 0.28,
-      "origOutputPricePer1M": 1.13
-    },
-    {
       "platform": "aihubmix",
       "modelId": "ernie-5.5-flash-preview-free",
       "displayName": "Baidu: ERNIE-5.5-Flash-Preview (free)",
@@ -6607,46 +6748,6 @@
       ],
       "origInputPricePer1M": 0.28,
       "origOutputPricePer1M": 1.13
-    },
-    {
-      "platform": "kenari",
-      "modelId": "ernie-5-5-flash-preview:free",
-      "displayName": "ERNIE 5.5 Flash Preview",
-      "intelligenceRank": 3,
-      "speedRank": 2,
-      "contextWindow": 1024000,
-      "rpmLimit": 5,
-      "rpdLimit": 50,
-      "monthlyTokenBudget": "",
-      "supportsTools": true,
-      "supportsVision": false,
-      "supportsReasoning": true,
-      "tags": [
-        "unknown",
-        "free"
-      ],
-      "origInputPricePer1M": 0.28,
-      "origOutputPricePer1M": 1.13
-    },
-    {
-      "platform": "kenari",
-      "modelId": "flint-v1-0:free",
-      "displayName": "Flint 1.0",
-      "intelligenceRank": 3,
-      "speedRank": 3,
-      "contextWindow": 262144,
-      "rpmLimit": 5,
-      "rpdLimit": 50,
-      "monthlyTokenBudget": "",
-      "supportsTools": true,
-      "supportsVision": false,
-      "supportsReasoning": true,
-      "tags": [
-        "unknown",
-        "free"
-      ],
-      "origInputPricePer1M": 0,
-      "origOutputPricePer1M": 0
     },
     {
       "platform": "kenari",
@@ -6689,46 +6790,6 @@
       "origOutputPricePer1M": 0.2
     },
     {
-      "platform": "kenari",
-      "modelId": "longcat-2-5:free",
-      "displayName": "LongCat 2.5",
-      "intelligenceRank": 2,
-      "speedRank": 3,
-      "contextWindow": 1048576,
-      "rpmLimit": 5,
-      "rpdLimit": 50,
-      "monthlyTokenBudget": "",
-      "supportsTools": true,
-      "supportsVision": true,
-      "supportsReasoning": false,
-      "tags": [
-        "strong",
-        "free"
-      ],
-      "origInputPricePer1M": 0.3,
-      "origOutputPricePer1M": 1.2
-    },
-    {
-      "platform": "openrouter",
-      "modelId": "baidu/ernie-5.5-flash-preview:free",
-      "displayName": "Baidu: ERNIE-5.5-Flash-Preview (free)",
-      "intelligenceRank": 3,
-      "speedRank": 2,
-      "contextWindow": 1024000,
-      "rpmLimit": 20,
-      "rpdLimit": 50,
-      "monthlyTokenBudget": "",
-      "supportsTools": true,
-      "supportsVision": false,
-      "supportsReasoning": true,
-      "tags": [
-        "unknown",
-        "free"
-      ],
-      "origInputPricePer1M": 0,
-      "origOutputPricePer1M": 0
-    },
-    {
       "platform": "modelscope",
       "modelId": "moonshotai/Kimi-K3.1-Pro",
       "displayName": "Kimi K3.1 Pro",
@@ -6766,46 +6827,6 @@
       ],
       "origInputPricePer1M": 1.5,
       "origOutputPricePer1M": 7.5
-    },
-    {
-      "platform": "openrouter",
-      "modelId": "particle-ai/particle-1:free",
-      "displayName": "Particle AI: Particle-1 (free)",
-      "intelligenceRank": 2,
-      "speedRank": 3,
-      "contextWindow": 1048576,
-      "rpmLimit": 20,
-      "rpdLimit": 50,
-      "monthlyTokenBudget": "",
-      "supportsTools": true,
-      "supportsVision": true,
-      "supportsReasoning": true,
-      "tags": [
-        "unknown",
-        "free"
-      ],
-      "origInputPricePer1M": 0.05,
-      "origOutputPricePer1M": 0.5
-    },
-    {
-      "platform": "kilo",
-      "modelId": "particle-ai/particle-1:free",
-      "displayName": "Particle AI: Particle-1 (free)",
-      "intelligenceRank": 2,
-      "speedRank": 3,
-      "contextWindow": 1048576,
-      "rpmLimit": 3,
-      "rpdLimit": 4800,
-      "monthlyTokenBudget": "",
-      "supportsTools": true,
-      "supportsVision": true,
-      "supportsReasoning": true,
-      "tags": [
-        "unknown",
-        "free"
-      ],
-      "origInputPricePer1M": 0.05,
-      "origOutputPricePer1M": 0.5
     },
     {
       "platform": "ollama",
@@ -6868,104 +6889,64 @@
       "origOutputPricePer1M": 0.5
     },
     {
-      "platform": "openrouter",
-      "modelId": "inclusionai/ling-3.2-flash:free",
-      "displayName": "inclusionAI: Ling 3.2 Flash (free)",
-      "intelligenceRank": 3,
-      "speedRank": 2,
-      "contextWindow": 1048576,
-      "rpmLimit": 20,
-      "rpdLimit": 50,
-      "monthlyTokenBudget": "",
-      "supportsTools": true,
-      "supportsVision": true,
-      "supportsReasoning": true,
-      "tags": [
-        "unknown",
-        "free"
-      ],
-      "origInputPricePer1M": 0,
-      "origOutputPricePer1M": 0
-    },
-    {
-      "platform": "aihubmix",
-      "modelId": "ling-3.2-flash-free",
-      "displayName": "inclusionAI: Ling 3.2 Flash (free)",
-      "intelligenceRank": 3,
-      "speedRank": 2,
-      "contextWindow": 1048576,
-      "rpmLimit": 5,
-      "rpdLimit": 100,
+      "platform": "freeinference",
+      "modelId": "glm-5.3",
+      "displayName": "GLM-5.3",
+      "intelligenceRank": 1,
+      "speedRank": 3,
+      "contextWindow": 1000000,
+      "rpmLimit": 15,
+      "rpdLimit": 1000,
       "monthlyTokenBudget": "",
       "supportsTools": true,
       "supportsVision": false,
-      "supportsReasoning": false,
+      "supportsReasoning": true,
       "tags": [
-        "unknown",
+        "strong",
         "free"
       ],
-      "origInputPricePer1M": 0,
-      "origOutputPricePer1M": 0
+      "origInputPricePer1M": 2.8,
+      "origOutputPricePer1M": 8.8
     },
     {
-      "platform": "kilo",
-      "modelId": "inclusionai/ling-3.2-flash:free",
-      "displayName": "inclusionAI: Ling 3.2 Flash (free)",
+      "platform": "freeinference",
+      "modelId": "deepseek-v4.1-flash",
+      "displayName": "DeepSeek V4.1 Flash",
+      "intelligenceRank": 1,
+      "speedRank": 2,
+      "contextWindow": 1000000,
+      "rpmLimit": 15,
+      "rpdLimit": 1000,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": true,
+      "supportsReasoning": true,
+      "tags": [
+        "strong",
+        "free"
+      ],
+      "origInputPricePer1M": 0.6,
+      "origOutputPricePer1M": 2.4
+    },
+    {
+      "platform": "freeinference",
+      "modelId": "minimax-m3.1-flash",
+      "displayName": "minimax-m3.1-flash",
       "intelligenceRank": 3,
       "speedRank": 2,
-      "contextWindow": 1048576,
-      "rpmLimit": 3,
-      "rpdLimit": 4800,
+      "contextWindow": 1000000,
+      "rpmLimit": 15,
+      "rpdLimit": 1000,
       "monthlyTokenBudget": "",
       "supportsTools": true,
       "supportsVision": true,
       "supportsReasoning": true,
       "tags": [
-        "unknown",
+        "strong",
         "free"
       ],
-      "origInputPricePer1M": 0,
-      "origOutputPricePer1M": 0
-    },
-    {
-      "platform": "naga",
-      "modelId": "inclusionai/ling-3.2-flash:free",
-      "displayName": "Ling 3.2 Flash",
-      "intelligenceRank": 3,
-      "speedRank": 2,
-      "contextWindow": 1048576,
-      "rpmLimit": 10,
-      "rpdLimit": 100,
-      "monthlyTokenBudget": "",
-      "supportsTools": true,
-      "supportsVision": true,
-      "supportsReasoning": true,
-      "tags": [
-        "unknown",
-        "free"
-      ],
-      "origInputPricePer1M": 0,
-      "origOutputPricePer1M": 0
-    },
-    {
-      "platform": "kenari",
-      "modelId": "particle-1:free",
-      "displayName": "Particle-1",
-      "intelligenceRank": 2,
-      "speedRank": 3,
-      "contextWindow": 1048576,
-      "rpmLimit": 5,
-      "rpdLimit": 50,
-      "monthlyTokenBudget": "",
-      "supportsTools": true,
-      "supportsVision": true,
-      "supportsReasoning": true,
-      "tags": [
-        "unknown",
-        "free"
-      ],
-      "origInputPricePer1M": 0.05,
-      "origOutputPricePer1M": 0.5
+      "origInputPricePer1M": 0.2,
+      "origOutputPricePer1M": 0.8
     },
     {
       "platform": "opencode",
@@ -6986,46 +6967,6 @@
       ],
       "origInputPricePer1M": 0.035,
       "origOutputPricePer1M": 0.1405
-    },
-    {
-      "platform": "kenari",
-      "modelId": "hy4-flash:free",
-      "displayName": "Hy4 Flash",
-      "intelligenceRank": 3,
-      "speedRank": 2,
-      "contextWindow": 1048576,
-      "rpmLimit": 5,
-      "rpdLimit": 50,
-      "monthlyTokenBudget": "",
-      "supportsTools": true,
-      "supportsVision": true,
-      "supportsReasoning": true,
-      "tags": [
-        "unknown",
-        "free"
-      ],
-      "origInputPricePer1M": 0.035,
-      "origOutputPricePer1M": 0.1405
-    },
-    {
-      "platform": "nous",
-      "modelId": "tencent/hy4-flash:free",
-      "displayName": "Tencent: Hy4 flash",
-      "intelligenceRank": 3,
-      "speedRank": 2,
-      "contextWindow": 1048576,
-      "rpmLimit": 50,
-      "rpdLimit": 1000,
-      "monthlyTokenBudget": "",
-      "supportsTools": true,
-      "supportsVision": true,
-      "supportsReasoning": true,
-      "tags": [
-        "unknown",
-        "free"
-      ],
-      "origInputPricePer1M": 0.04375,
-      "origOutputPricePer1M": 0.175625
     },
     {
       "platform": "nvidia",
@@ -7088,24 +7029,42 @@
       "origOutputPricePer1M": 0
     },
     {
-      "platform": "zenmux",
-      "modelId": "inclusionai/ling-3.2-flash",
-      "displayName": "inclusionAI: Ling-3.2-Flash",
+      "platform": "nvidia",
+      "modelId": "fastino/gliner2-pii",
+      "displayName": "Gliner2 Pii",
       "intelligenceRank": 3,
-      "speedRank": 2,
-      "contextWindow": 1000000,
-      "rpmLimit": 15,
-      "rpdLimit": 100,
+      "speedRank": 3,
+      "contextWindow": null,
+      "rpmLimit": 40,
+      "rpdLimit": 250,
       "monthlyTokenBudget": "",
-      "supportsTools": true,
+      "supportsTools": false,
       "supportsVision": false,
-      "supportsReasoning": true,
+      "supportsReasoning": false,
       "tags": [
         "unknown",
         "free"
+      ]
+    },
+    {
+      "platform": "ollama",
+      "modelId": "hy4",
+      "displayName": "Hy4",
+      "intelligenceRank": 2,
+      "speedRank": 3,
+      "contextWindow": 1000000,
+      "rpmLimit": 10,
+      "rpdLimit": 250,
+      "monthlyTokenBudget": "",
+      "supportsTools": false,
+      "supportsVision": false,
+      "supportsReasoning": false,
+      "tags": [
+        "strong",
+        "free"
       ],
-      "origInputPricePer1M": 0,
-      "origOutputPricePer1M": 0
+      "origInputPricePer1M": 0.83,
+      "origOutputPricePer1M": 2.5
     },
     {
       "platform": "aihubmix",
@@ -7146,6 +7105,66 @@
       ],
       "origInputPricePer1M": 0,
       "origOutputPricePer1M": 0
+    },
+    {
+      "platform": "meganova",
+      "modelId": "TheDrummer/Skyfall-31B-v4.2",
+      "displayName": "Skyfall-31B-v4.2",
+      "intelligenceRank": 3,
+      "speedRank": 4,
+      "contextWindow": 65536,
+      "rpmLimit": 10,
+      "rpdLimit": 250,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": false,
+      "supportsReasoning": true,
+      "tags": [
+        "unknown",
+        "free"
+      ],
+      "origInputPricePer1M": 0,
+      "origOutputPricePer1M": 0
+    },
+    {
+      "platform": "meganova",
+      "modelId": "TheDrummer/Artemis-31B-v1.2",
+      "displayName": "Artemis-31B-v1.2",
+      "intelligenceRank": 3,
+      "speedRank": 4,
+      "contextWindow": 65536,
+      "rpmLimit": 10,
+      "rpdLimit": 250,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": false,
+      "supportsReasoning": true,
+      "tags": [
+        "unknown",
+        "free"
+      ],
+      "origInputPricePer1M": 0,
+      "origOutputPricePer1M": 0
+    },
+    {
+      "platform": "llmtr",
+      "modelId": "thinkingmachines/inkling-2-mini-free",
+      "displayName": "Inkling 2 Mini (Ücretsiz)",
+      "intelligenceRank": 4,
+      "speedRank": 2,
+      "contextWindow": 65536,
+      "rpmLimit": 10,
+      "rpdLimit": 250,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": true,
+      "supportsReasoning": true,
+      "tags": [
+        "unknown",
+        "free"
+      ],
+      "origInputPricePer1M": 0.075,
+      "origOutputPricePer1M": 0.3
     },
     {
       "platform": "oneaiapikey",
@@ -7743,7 +7762,9 @@
       "tags": [
         "strong",
         "free"
-      ]
+      ],
+      "origInputPricePer1M": 0.0458,
+      "origOutputPricePer1M": 0.27
     },
     {
       "platform": "speka",
@@ -7761,7 +7782,9 @@
       "tags": [
         "strong",
         "free"
-      ]
+      ],
+      "origInputPricePer1M": 0.55,
+      "origOutputPricePer1M": 2
     },
     {
       "platform": "speka",
@@ -7779,7 +7802,9 @@
       "tags": [
         "small",
         "free"
-      ]
+      ],
+      "origInputPricePer1M": 0.59,
+      "origOutputPricePer1M": 0.79
     },
     {
       "platform": "speka",
@@ -7851,7 +7876,9 @@
       "tags": [
         "mid",
         "free"
-      ]
+      ],
+      "origInputPricePer1M": 0.075,
+      "origOutputPricePer1M": 0.4
     },
     {
       "platform": "speka",
@@ -7869,7 +7896,9 @@
       "tags": [
         "mid",
         "free"
-      ]
+      ],
+      "origInputPricePer1M": 0.3,
+      "origOutputPricePer1M": 1.2
     },
     {
       "platform": "speka",
@@ -7905,7 +7934,9 @@
       "tags": [
         "mid",
         "free"
-      ]
+      ],
+      "origInputPricePer1M": 0.09,
+      "origOutputPricePer1M": 0.36
     },
     {
       "platform": "speka",
@@ -7923,7 +7954,9 @@
       "tags": [
         "mid",
         "free"
-      ]
+      ],
+      "origInputPricePer1M": 0.03,
+      "origOutputPricePer1M": 0.13
     },
     {
       "platform": "speka",
@@ -7941,7 +7974,9 @@
       "tags": [
         "frontier",
         "free"
-      ]
+      ],
+      "origInputPricePer1M": 1,
+      "origOutputPricePer1M": 2.7
     },
     {
       "platform": "speka",
@@ -7959,7 +7994,9 @@
       "tags": [
         "mid",
         "free"
-      ]
+      ],
+      "origInputPricePer1M": 0.2,
+      "origOutputPricePer1M": 1.15
     },
     {
       "platform": "speka",
@@ -7977,7 +8014,9 @@
       "tags": [
         "strong",
         "free"
-      ]
+      ],
+      "origInputPricePer1M": 0.3,
+      "origOutputPricePer1M": 1.2
     },
     {
       "platform": "speka",
@@ -7995,7 +8034,9 @@
       "tags": [
         "strong",
         "free"
-      ]
+      ],
+      "origInputPricePer1M": 0.62,
+      "origOutputPricePer1M": 2.42
     },
     {
       "platform": "speka",
@@ -8016,6 +8057,1658 @@
       ]
     },
     {
+      "platform": "inferx",
+      "modelId": "qwen3.6-35b-a3b-fp8",
+      "displayName": "Qwen3.6 35B A3B FP8",
+      "intelligenceRank": 2,
+      "speedRank": 4,
+      "contextWindow": 255900,
+      "rpmLimit": 60,
+      "rpdLimit": 2000,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": false,
+      "supportsReasoning": true,
+      "tags": [
+        "unknown",
+        "free"
+      ],
+      "origInputPricePer1M": 0,
+      "origOutputPricePer1M": 0
+    },
+    {
+      "platform": "inferx",
+      "modelId": "deepseek-v4-flash",
+      "displayName": "DeepSeek V4 Flash",
+      "intelligenceRank": 1,
+      "speedRank": 2,
+      "contextWindow": 1048576,
+      "rpmLimit": 60,
+      "rpdLimit": 2000,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": false,
+      "supportsReasoning": true,
+      "tags": [
+        "unknown",
+        "free"
+      ],
+      "origInputPricePer1M": 0,
+      "origOutputPricePer1M": 0
+    },
+    {
+      "platform": "inferx",
+      "modelId": "ornith-1.0-35b-fp8",
+      "displayName": "Ornith 1.0 35B FP8",
+      "intelligenceRank": 2,
+      "speedRank": 4,
+      "contextWindow": 255900,
+      "rpmLimit": 60,
+      "rpdLimit": 2000,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": false,
+      "supportsReasoning": false,
+      "tags": [
+        "unknown",
+        "free"
+      ],
+      "origInputPricePer1M": 0,
+      "origOutputPricePer1M": 0
+    },
+    {
+      "platform": "inferx",
+      "modelId": "qwen3.6-27b-fp8",
+      "displayName": "Qwen3.6 27B FP8",
+      "intelligenceRank": 3,
+      "speedRank": 3,
+      "contextWindow": 256000,
+      "rpmLimit": 60,
+      "rpdLimit": 2000,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": false,
+      "supportsReasoning": true,
+      "tags": [
+        "unknown",
+        "free"
+      ],
+      "origInputPricePer1M": 0,
+      "origOutputPricePer1M": 0
+    },
+    {
+      "platform": "inferx",
+      "modelId": "mimo-v25",
+      "displayName": "MiMo V2.5",
+      "intelligenceRank": 3,
+      "speedRank": 3,
+      "contextWindow": 1048576,
+      "rpmLimit": 60,
+      "rpdLimit": 2000,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": true,
+      "supportsReasoning": true,
+      "tags": [
+        "unknown",
+        "free"
+      ],
+      "origInputPricePer1M": 0,
+      "origOutputPricePer1M": 0
+    },
+    {
+      "platform": "inferx",
+      "modelId": "qwen3-coder-next-fp8",
+      "displayName": "Qwen3 Coder Next FP8",
+      "intelligenceRank": 2,
+      "speedRank": 3,
+      "contextWindow": 250100,
+      "rpmLimit": 60,
+      "rpdLimit": 2000,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": false,
+      "supportsReasoning": true,
+      "tags": [
+        "unknown",
+        "free"
+      ],
+      "origInputPricePer1M": 0,
+      "origOutputPricePer1M": 0
+    },
+    {
+      "platform": "inferx",
+      "modelId": "agents-a1",
+      "displayName": "Agents A1",
+      "intelligenceRank": 3,
+      "speedRank": 3,
+      "contextWindow": 255900,
+      "rpmLimit": 60,
+      "rpdLimit": 2000,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": false,
+      "supportsReasoning": false,
+      "tags": [
+        "unknown",
+        "free"
+      ],
+      "origInputPricePer1M": 0,
+      "origOutputPricePer1M": 0
+    },
+    {
+      "platform": "inferx",
+      "modelId": "devstral-2-123b-instruct-2512-int4-autoround",
+      "displayName": "Devstral Small 2 123B (int4)",
+      "intelligenceRank": 2,
+      "speedRank": 4,
+      "contextWindow": 125000,
+      "rpmLimit": 60,
+      "rpdLimit": 2000,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": false,
+      "supportsReasoning": false,
+      "tags": [
+        "unknown",
+        "free"
+      ],
+      "origInputPricePer1M": 0,
+      "origOutputPricePer1M": 0
+    },
+    {
+      "platform": "inferx",
+      "modelId": "gemma-4-31b-it-fp8",
+      "displayName": "Gemma 4 31B IT FP8",
+      "intelligenceRank": 3,
+      "speedRank": 4,
+      "contextWindow": 256000,
+      "rpmLimit": 60,
+      "rpdLimit": 2000,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": true,
+      "supportsReasoning": true,
+      "tags": [
+        "unknown",
+        "free"
+      ],
+      "origInputPricePer1M": 0,
+      "origOutputPricePer1M": 0
+    },
+    {
+      "platform": "kimiforcoding",
+      "modelId": "kimi-k3.1-pro",
+      "displayName": "Kimi K3.1 Pro",
+      "intelligenceRank": 1,
+      "speedRank": 4,
+      "contextWindow": 1048576,
+      "rpmLimit": 60,
+      "rpdLimit": 1000,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": false,
+      "supportsReasoning": true,
+      "tags": [
+        "strong",
+        "free"
+      ],
+      "origInputPricePer1M": 0,
+      "origOutputPricePer1M": 0
+    },
+    {
+      "platform": "kimiforcoding",
+      "modelId": "kimi-k3.1-pro-highspeed",
+      "displayName": "Kimi K3.1 Pro Highspeed",
+      "intelligenceRank": 1,
+      "speedRank": 4,
+      "contextWindow": 1048576,
+      "rpmLimit": 60,
+      "rpdLimit": 1000,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": false,
+      "supportsReasoning": true,
+      "tags": [
+        "strong",
+        "free"
+      ],
+      "origInputPricePer1M": 0,
+      "origOutputPricePer1M": 0
+    },
+    {
+      "platform": "kimiforcoding",
+      "modelId": "kimi-k3",
+      "displayName": "Kimi K3",
+      "intelligenceRank": 1,
+      "speedRank": 3,
+      "contextWindow": 1048576,
+      "rpmLimit": 60,
+      "rpdLimit": 1000,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": false,
+      "supportsReasoning": true,
+      "tags": [
+        "strong",
+        "free"
+      ],
+      "origInputPricePer1M": 0,
+      "origOutputPricePer1M": 0
+    },
+    {
+      "platform": "kimiforcoding",
+      "modelId": "kimi-k3-256k",
+      "displayName": "Kimi K3 256K",
+      "intelligenceRank": 1,
+      "speedRank": 3,
+      "contextWindow": 262144,
+      "rpmLimit": 60,
+      "rpdLimit": 1000,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": false,
+      "supportsReasoning": true,
+      "tags": [
+        "strong",
+        "free"
+      ],
+      "origInputPricePer1M": 0,
+      "origOutputPricePer1M": 0
+    },
+    {
+      "platform": "kimiforcoding",
+      "modelId": "kimi-for-coding",
+      "displayName": "Kimi For Coding",
+      "intelligenceRank": 2,
+      "speedRank": 3,
+      "contextWindow": 1048576,
+      "rpmLimit": 60,
+      "rpdLimit": 1000,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": false,
+      "supportsReasoning": true,
+      "tags": [
+        "strong",
+        "free"
+      ],
+      "origInputPricePer1M": 0,
+      "origOutputPricePer1M": 0
+    },
+    {
+      "platform": "kimiforcoding",
+      "modelId": "kimi-for-coding-highspeed",
+      "displayName": "Kimi For Coding HighSpeed",
+      "intelligenceRank": 3,
+      "speedRank": 3,
+      "contextWindow": 262144,
+      "rpmLimit": 60,
+      "rpdLimit": 1000,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": false,
+      "supportsReasoning": true,
+      "tags": [
+        "strong",
+        "free"
+      ],
+      "origInputPricePer1M": 0,
+      "origOutputPricePer1M": 0
+    },
+    {
+      "platform": "scnet",
+      "modelId": "deepseek-v4-flash",
+      "displayName": "DeepSeek V4 Flash",
+      "intelligenceRank": 1,
+      "speedRank": 2,
+      "contextWindow": 1048576,
+      "rpmLimit": 60,
+      "rpdLimit": 1000,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": false,
+      "supportsReasoning": true,
+      "tags": [
+        "unknown",
+        "free"
+      ],
+      "origInputPricePer1M": 0,
+      "origOutputPricePer1M": 0
+    },
+    {
+      "platform": "scnet",
+      "modelId": "deepseek-v4-pro",
+      "displayName": "DeepSeek V4 Pro",
+      "intelligenceRank": 1,
+      "speedRank": 4,
+      "contextWindow": 1048576,
+      "rpmLimit": 60,
+      "rpdLimit": 1000,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": false,
+      "supportsReasoning": true,
+      "tags": [
+        "unknown",
+        "free"
+      ],
+      "origInputPricePer1M": 0,
+      "origOutputPricePer1M": 0
+    },
+    {
+      "platform": "scnet",
+      "modelId": "deepseek-v4-pro-0813",
+      "displayName": "DeepSeek V4 Pro 0813",
+      "intelligenceRank": 1,
+      "speedRank": 4,
+      "contextWindow": 1048576,
+      "rpmLimit": 60,
+      "rpdLimit": 1000,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": false,
+      "supportsReasoning": true,
+      "tags": [
+        "unknown",
+        "free"
+      ],
+      "origInputPricePer1M": 0,
+      "origOutputPricePer1M": 0
+    },
+    {
+      "platform": "scnet",
+      "modelId": "glm-5.3",
+      "displayName": "GLM 5.3",
+      "intelligenceRank": 1,
+      "speedRank": 3,
+      "contextWindow": 1048576,
+      "rpmLimit": 60,
+      "rpdLimit": 1000,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": false,
+      "supportsReasoning": true,
+      "tags": [
+        "unknown",
+        "free"
+      ],
+      "origInputPricePer1M": 0,
+      "origOutputPricePer1M": 0
+    },
+    {
+      "platform": "scnet",
+      "modelId": "qwen3.8-flash",
+      "displayName": "Qwen3.8 Flash",
+      "intelligenceRank": 3,
+      "speedRank": 2,
+      "contextWindow": 1048576,
+      "rpmLimit": 60,
+      "rpdLimit": 1000,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": false,
+      "supportsReasoning": true,
+      "tags": [
+        "unknown",
+        "free"
+      ],
+      "origInputPricePer1M": 0,
+      "origOutputPricePer1M": 0
+    },
+    {
+      "platform": "scnet",
+      "modelId": "qwen3.8-max",
+      "displayName": "Qwen3.8 Max",
+      "intelligenceRank": 1,
+      "speedRank": 4,
+      "contextWindow": 1048576,
+      "rpmLimit": 60,
+      "rpdLimit": 1000,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": false,
+      "supportsReasoning": true,
+      "tags": [
+        "unknown",
+        "free"
+      ],
+      "origInputPricePer1M": 0,
+      "origOutputPricePer1M": 0
+    },
+    {
+      "platform": "scnet",
+      "modelId": "kimi-k2.7-code",
+      "displayName": "Kimi K2.7 Code",
+      "intelligenceRank": 1,
+      "speedRank": 3,
+      "contextWindow": 262144,
+      "rpmLimit": 60,
+      "rpdLimit": 1000,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": false,
+      "supportsReasoning": true,
+      "tags": [
+        "unknown",
+        "free"
+      ],
+      "origInputPricePer1M": 0,
+      "origOutputPricePer1M": 0
+    },
+    {
+      "platform": "scnet",
+      "modelId": "kimi-k2.6",
+      "displayName": "Kimi K2.6",
+      "intelligenceRank": 1,
+      "speedRank": 3,
+      "contextWindow": 262144,
+      "rpmLimit": 60,
+      "rpdLimit": 1000,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": false,
+      "supportsReasoning": true,
+      "tags": [
+        "unknown",
+        "free"
+      ],
+      "origInputPricePer1M": 0,
+      "origOutputPricePer1M": 0
+    },
+    {
+      "platform": "scnet",
+      "modelId": "kimi-k2.5",
+      "displayName": "Kimi K2.5",
+      "intelligenceRank": 3,
+      "speedRank": 3,
+      "contextWindow": 262144,
+      "rpmLimit": 60,
+      "rpdLimit": 1000,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": false,
+      "supportsReasoning": true,
+      "tags": [
+        "unknown",
+        "free"
+      ],
+      "origInputPricePer1M": 0,
+      "origOutputPricePer1M": 0
+    },
+    {
+      "platform": "scnet",
+      "modelId": "minimax-m3",
+      "displayName": "MiniMax M3",
+      "intelligenceRank": 2,
+      "speedRank": 3,
+      "contextWindow": 1048576,
+      "rpmLimit": 60,
+      "rpdLimit": 1000,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": false,
+      "supportsReasoning": true,
+      "tags": [
+        "unknown",
+        "free"
+      ],
+      "origInputPricePer1M": 0,
+      "origOutputPricePer1M": 0
+    },
+    {
+      "platform": "scnet",
+      "modelId": "minimax-m2.5",
+      "displayName": "MiniMax M2.5",
+      "intelligenceRank": 2,
+      "speedRank": 3,
+      "contextWindow": 200000,
+      "rpmLimit": 60,
+      "rpdLimit": 1000,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": false,
+      "supportsReasoning": true,
+      "tags": [
+        "unknown",
+        "free"
+      ],
+      "origInputPricePer1M": 0,
+      "origOutputPricePer1M": 0
+    },
+    {
+      "platform": "scnet",
+      "modelId": "minimax-m2.7",
+      "displayName": "MiniMax M2.7",
+      "intelligenceRank": 2,
+      "speedRank": 3,
+      "contextWindow": 200000,
+      "rpmLimit": 60,
+      "rpdLimit": 1000,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": false,
+      "supportsReasoning": true,
+      "tags": [
+        "unknown",
+        "free"
+      ],
+      "origInputPricePer1M": 0,
+      "origOutputPricePer1M": 0
+    },
+    {
+      "platform": "amd",
+      "modelId": "deepseek-v4.1-flash",
+      "displayName": "DeepSeek V4.1 Flash",
+      "intelligenceRank": 1,
+      "speedRank": 2,
+      "contextWindow": 1048576,
+      "rpmLimit": 30,
+      "rpdLimit": 1000,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": true,
+      "supportsReasoning": true,
+      "tags": [
+        "unknown",
+        "free"
+      ],
+      "origInputPricePer1M": 0,
+      "origOutputPricePer1M": 0
+    },
+    {
+      "platform": "amd",
+      "modelId": "deepseek-v4-flash-0731",
+      "displayName": "DeepSeek V4 Flash 0731",
+      "intelligenceRank": 1,
+      "speedRank": 2,
+      "contextWindow": 1048576,
+      "rpmLimit": 30,
+      "rpdLimit": 1000,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": false,
+      "supportsReasoning": true,
+      "tags": [
+        "unknown",
+        "free"
+      ],
+      "origInputPricePer1M": 0,
+      "origOutputPricePer1M": 0
+    },
+    {
+      "platform": "amd",
+      "modelId": "qwen3.8-27b",
+      "displayName": "Qwen3.8 27B",
+      "intelligenceRank": 3,
+      "speedRank": 3,
+      "contextWindow": 256000,
+      "rpmLimit": 30,
+      "rpdLimit": 1000,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": true,
+      "supportsReasoning": true,
+      "tags": [
+        "unknown",
+        "free"
+      ],
+      "origInputPricePer1M": 0,
+      "origOutputPricePer1M": 0
+    },
+    {
+      "platform": "amd",
+      "modelId": "qwen3.8-flash-next",
+      "displayName": "Qwen3.8 Flash Next",
+      "intelligenceRank": 4,
+      "speedRank": 2,
+      "contextWindow": 256000,
+      "rpmLimit": 30,
+      "rpdLimit": 1000,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": true,
+      "supportsReasoning": true,
+      "tags": [
+        "unknown",
+        "free"
+      ],
+      "origInputPricePer1M": 0,
+      "origOutputPricePer1M": 0
+    },
+    {
+      "platform": "amd",
+      "modelId": "glm-5.3-flash",
+      "displayName": "GLM 5.3 Flash",
+      "intelligenceRank": 1,
+      "speedRank": 2,
+      "contextWindow": 256000,
+      "rpmLimit": 30,
+      "rpdLimit": 1000,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": true,
+      "supportsReasoning": true,
+      "tags": [
+        "unknown",
+        "free"
+      ],
+      "origInputPricePer1M": 0,
+      "origOutputPricePer1M": 0
+    },
+    {
+      "platform": "amd",
+      "modelId": "mimo-v2.6-flash",
+      "displayName": "MiMo V2.6 Flash",
+      "intelligenceRank": 3,
+      "speedRank": 2,
+      "contextWindow": 1048576,
+      "rpmLimit": 30,
+      "rpdLimit": 1000,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": true,
+      "supportsReasoning": true,
+      "tags": [
+        "unknown",
+        "free"
+      ],
+      "origInputPricePer1M": 0,
+      "origOutputPricePer1M": 0
+    },
+    {
+      "platform": "amd",
+      "modelId": "gemma-4-31b-it",
+      "displayName": "Gemma 4 31B",
+      "intelligenceRank": 3,
+      "speedRank": 4,
+      "contextWindow": 256000,
+      "rpmLimit": 30,
+      "rpdLimit": 1000,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": true,
+      "supportsReasoning": true,
+      "tags": [
+        "unknown",
+        "free"
+      ],
+      "origInputPricePer1M": 0,
+      "origOutputPricePer1M": 0
+    },
+    {
+      "platform": "amd",
+      "modelId": "minicpm-v-4.7-35b-a3b",
+      "displayName": "MiniCPM-V 4.7 35B-A3B",
+      "intelligenceRank": 2,
+      "speedRank": 4,
+      "contextWindow": 256000,
+      "rpmLimit": 30,
+      "rpdLimit": 1000,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": true,
+      "supportsReasoning": false,
+      "tags": [
+        "unknown",
+        "free"
+      ],
+      "origInputPricePer1M": 0,
+      "origOutputPricePer1M": 0
+    },
+    {
+      "platform": "amd",
+      "modelId": "minicpm-v-4.7-1b",
+      "displayName": "MiniCPM-V 4.7 1B",
+      "intelligenceRank": 4,
+      "speedRank": 2,
+      "contextWindow": 256000,
+      "rpmLimit": 30,
+      "rpdLimit": 1000,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": true,
+      "supportsReasoning": false,
+      "tags": [
+        "unknown",
+        "free"
+      ],
+      "origInputPricePer1M": 0,
+      "origOutputPricePer1M": 0
+    },
+    {
+      "platform": "amd",
+      "modelId": "minicpm5-2b",
+      "displayName": "MiniCPM5 2B",
+      "intelligenceRank": 5,
+      "speedRank": 2,
+      "contextWindow": 128000,
+      "rpmLimit": 30,
+      "rpdLimit": 1000,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": false,
+      "supportsReasoning": false,
+      "tags": [
+        "unknown",
+        "free"
+      ],
+      "origInputPricePer1M": 0,
+      "origOutputPricePer1M": 0
+    },
+    {
+      "platform": "xkiro",
+      "modelId": "qwen/qwen3.8-max-preview:free",
+      "displayName": "Qwen3.8 Max Preview (Free)",
+      "intelligenceRank": 1,
+      "speedRank": 4,
+      "contextWindow": 1000000,
+      "rpmLimit": 15,
+      "rpdLimit": 1000,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": true,
+      "supportsReasoning": true,
+      "tags": [
+        "frontier",
+        "free"
+      ],
+      "origInputPricePer1M": 2,
+      "origOutputPricePer1M": 6
+    },
+    {
+      "platform": "zenmux",
+      "modelId": "inclusionai/lingsante-3.1-air-vl",
+      "displayName": "inclusionAI: LingSante-3.1-air-VL",
+      "intelligenceRank": 4,
+      "speedRank": 2,
+      "contextWindow": 262144,
+      "rpmLimit": 15,
+      "rpdLimit": 100,
+      "monthlyTokenBudget": "",
+      "supportsTools": false,
+      "supportsVision": false,
+      "supportsReasoning": true,
+      "tags": [
+        "unknown",
+        "free"
+      ],
+      "origInputPricePer1M": 0.06,
+      "origOutputPricePer1M": 0.18
+    },
+    {
+      "platform": "openrouter",
+      "modelId": "scaledown/toolcall:free",
+      "displayName": "ScaleDown: Toolcall (free)",
+      "intelligenceRank": 2,
+      "speedRank": 3,
+      "contextWindow": 1000000,
+      "rpmLimit": 20,
+      "rpdLimit": 50,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": false,
+      "supportsReasoning": false,
+      "tags": [
+        "unknown",
+        "free"
+      ],
+      "origInputPricePer1M": 0,
+      "origOutputPricePer1M": 0
+    },
+    {
+      "platform": "kilo",
+      "modelId": "scaledown/toolcall:free",
+      "displayName": "ScaleDown: Toolcall (free)",
+      "intelligenceRank": 2,
+      "speedRank": 3,
+      "contextWindow": 1000000,
+      "rpmLimit": 3,
+      "rpdLimit": 4800,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": false,
+      "supportsReasoning": false,
+      "tags": [
+        "unknown",
+        "free"
+      ],
+      "origInputPricePer1M": 0,
+      "origOutputPricePer1M": 0
+    },
+    {
+      "platform": "naga",
+      "modelId": "scaledown/toolcall:free",
+      "displayName": "Toolcall",
+      "intelligenceRank": 2,
+      "speedRank": 3,
+      "contextWindow": 1000000,
+      "rpmLimit": 10,
+      "rpdLimit": 100,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": false,
+      "supportsReasoning": false,
+      "tags": [
+        "unknown",
+        "free"
+      ]
+    },
+    {
+      "platform": "bazaarlink",
+      "modelId": "deepseek/deepseek-flash-free:free",
+      "displayName": "DeepSeek Flash Free (free)",
+      "intelligenceRank": 3,
+      "speedRank": 2,
+      "contextWindow": 1048576,
+      "rpmLimit": 10,
+      "rpdLimit": 60,
+      "monthlyTokenBudget": "",
+      "supportsTools": false,
+      "supportsVision": false,
+      "supportsReasoning": false,
+      "tags": [
+        "unknown",
+        "free"
+      ],
+      "origInputPricePer1M": 0.02,
+      "origOutputPricePer1M": 0.2
+    },
+    {
+      "platform": "bazaarlink",
+      "modelId": "beam-contributor",
+      "displayName": "Beam Contributor",
+      "intelligenceRank": 2,
+      "speedRank": 3,
+      "contextWindow": 1048576,
+      "rpmLimit": 10,
+      "rpdLimit": 60,
+      "monthlyTokenBudget": "",
+      "supportsTools": false,
+      "supportsVision": false,
+      "supportsReasoning": false,
+      "tags": [
+        "unknown",
+        "free"
+      ],
+      "origInputPricePer1M": 0,
+      "origOutputPricePer1M": 0
+    },
+    {
+      "platform": "bazaarlink",
+      "modelId": "reflection/beam-contributor:free",
+      "displayName": "Beam Contributor (free)",
+      "intelligenceRank": 2,
+      "speedRank": 3,
+      "contextWindow": 1048576,
+      "rpmLimit": 10,
+      "rpdLimit": 60,
+      "monthlyTokenBudget": "",
+      "supportsTools": false,
+      "supportsVision": false,
+      "supportsReasoning": false,
+      "tags": [
+        "unknown",
+        "free"
+      ],
+      "origInputPricePer1M": 0,
+      "origOutputPricePer1M": 0
+    },
+    {
+      "platform": "google",
+      "modelId": "gemini-4-live",
+      "displayName": "Gemini 4 Live",
+      "intelligenceRank": 3,
+      "speedRank": 3,
+      "contextWindow": null,
+      "rpmLimit": 10,
+      "rpdLimit": 250,
+      "monthlyTokenBudget": "",
+      "supportsTools": false,
+      "supportsVision": false,
+      "supportsReasoning": false,
+      "tags": [
+        "unknown",
+        "free"
+      ]
+    },
+    {
+      "platform": "nvidia",
+      "modelId": "thinkingmachines/inkling-2-small",
+      "displayName": "Inkling 2 Small",
+      "intelligenceRank": 3,
+      "speedRank": 2,
+      "contextWindow": 1048576,
+      "rpmLimit": 40,
+      "rpdLimit": 250,
+      "monthlyTokenBudget": "",
+      "supportsTools": false,
+      "supportsVision": false,
+      "supportsReasoning": false,
+      "tags": [
+        "unknown",
+        "free"
+      ],
+      "origInputPricePer1M": 0.3,
+      "origOutputPricePer1M": 1
+    },
+    {
+      "platform": "aihubmix",
+      "modelId": "flint-v1.1-free",
+      "displayName": "Flint V1.1 Free",
+      "intelligenceRank": 3,
+      "speedRank": 3,
+      "contextWindow": 262144,
+      "rpmLimit": 5,
+      "rpdLimit": 100,
+      "monthlyTokenBudget": "",
+      "supportsTools": false,
+      "supportsVision": false,
+      "supportsReasoning": false,
+      "tags": [
+        "unknown",
+        "free"
+      ]
+    },
+    {
+      "platform": "openrouter",
+      "modelId": "recursive/flint-v1.1:free",
+      "displayName": "Recursive: Flint 1.1 (free)",
+      "intelligenceRank": 3,
+      "speedRank": 3,
+      "contextWindow": 262144,
+      "rpmLimit": 20,
+      "rpdLimit": 50,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": false,
+      "supportsReasoning": true,
+      "tags": [
+        "unknown",
+        "free"
+      ],
+      "origInputPricePer1M": 0,
+      "origOutputPricePer1M": 0
+    },
+    {
+      "platform": "kilo",
+      "modelId": "recursive/flint-v1.1:free",
+      "displayName": "Recursive: Flint 1.1 (free)",
+      "intelligenceRank": 3,
+      "speedRank": 3,
+      "contextWindow": 262144,
+      "rpmLimit": 3,
+      "rpdLimit": 4800,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": false,
+      "supportsReasoning": true,
+      "tags": [
+        "unknown",
+        "free"
+      ],
+      "origInputPricePer1M": 0,
+      "origOutputPricePer1M": 0
+    },
+    {
+      "platform": "ollama",
+      "modelId": "glm-5.4",
+      "displayName": "GLM 5.4",
+      "intelligenceRank": 1,
+      "speedRank": 3,
+      "contextWindow": 1048576,
+      "rpmLimit": 10,
+      "rpdLimit": 250,
+      "monthlyTokenBudget": "",
+      "supportsTools": false,
+      "supportsVision": false,
+      "supportsReasoning": false,
+      "tags": [
+        "unknown",
+        "free"
+      ],
+      "origInputPricePer1M": 1.4,
+      "origOutputPricePer1M": 4.4
+    },
+    {
+      "platform": "openrouter",
+      "modelId": "~recursive/flint-latest:free",
+      "displayName": "Recursive: Flint Latest (free)",
+      "intelligenceRank": 3,
+      "speedRank": 3,
+      "contextWindow": 262144,
+      "rpmLimit": 20,
+      "rpdLimit": 50,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": false,
+      "supportsReasoning": true,
+      "tags": [
+        "unknown",
+        "free"
+      ],
+      "origInputPricePer1M": 0,
+      "origOutputPricePer1M": 0
+    },
+    {
+      "platform": "aihubmix",
+      "modelId": "flint-latest-free",
+      "displayName": "Recursive: Flint Latest (free)",
+      "intelligenceRank": 3,
+      "speedRank": 3,
+      "contextWindow": 262144,
+      "rpmLimit": 5,
+      "rpdLimit": 100,
+      "monthlyTokenBudget": "",
+      "supportsTools": false,
+      "supportsVision": false,
+      "supportsReasoning": false,
+      "tags": [
+        "unknown",
+        "free"
+      ]
+    },
+    {
+      "platform": "xkiro",
+      "modelId": "stealth/glyph-cluster:free",
+      "displayName": "Glyph Cluster (Free)",
+      "intelligenceRank": 3,
+      "speedRank": 3,
+      "contextWindow": 256000,
+      "rpmLimit": 10,
+      "rpdLimit": 250,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": false,
+      "supportsReasoning": true,
+      "tags": [
+        "mid",
+        "free"
+      ],
+      "origInputPricePer1M": 0,
+      "origOutputPricePer1M": 0
+    },
+    {
+      "platform": "xkiro",
+      "modelId": "deepseek/deepseek-v4.1-flash-free",
+      "displayName": "DeepSeek V4.1 Flash Free",
+      "intelligenceRank": 1,
+      "speedRank": 2,
+      "contextWindow": 1000000,
+      "rpmLimit": 15,
+      "rpdLimit": 1000,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": true,
+      "supportsReasoning": true,
+      "tags": [
+        "strong",
+        "free"
+      ],
+      "origInputPricePer1M": 0.045,
+      "origOutputPricePer1M": 0.25
+    },
+    {
+      "platform": "xkiro",
+      "modelId": "z-ai/glm-5.3-flash-free",
+      "displayName": "GLM 5.3 Flash Free",
+      "intelligenceRank": 1,
+      "speedRank": 2,
+      "contextWindow": 1000000,
+      "rpmLimit": 10,
+      "rpdLimit": 250,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": true,
+      "supportsReasoning": true,
+      "tags": [
+        "strong",
+        "free"
+      ],
+      "origInputPricePer1M": 0.105,
+      "origOutputPricePer1M": 0.34
+    },
+    {
+      "platform": "xkiro",
+      "modelId": "minimax/minimax-m3.1-flash-free",
+      "displayName": "MiniMax M3.1 Flash Free",
+      "intelligenceRank": 3,
+      "speedRank": 2,
+      "contextWindow": 1000000,
+      "rpmLimit": 10,
+      "rpdLimit": 250,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": true,
+      "supportsReasoning": true,
+      "tags": [
+        "strong",
+        "free"
+      ],
+      "origInputPricePer1M": 0.075,
+      "origOutputPricePer1M": 0.3
+    },
+    {
+      "platform": "freepi",
+      "modelId": "particle",
+      "displayName": "Particle-1",
+      "intelligenceRank": 2,
+      "speedRank": 3,
+      "contextWindow": 1048576,
+      "rpmLimit": 10,
+      "rpdLimit": 250,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": true,
+      "supportsReasoning": true,
+      "tags": [
+        "unknown",
+        "free"
+      ],
+      "origInputPricePer1M": 0,
+      "origOutputPricePer1M": 0
+    },
+    {
+      "platform": "freepi",
+      "modelId": "deepseek-v4.1-flash",
+      "displayName": "DeepSeek V4.1 Flash",
+      "intelligenceRank": 1,
+      "speedRank": 2,
+      "contextWindow": 1048576,
+      "rpmLimit": 10,
+      "rpdLimit": 250,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": true,
+      "supportsReasoning": true,
+      "tags": [
+        "strong",
+        "free"
+      ],
+      "origInputPricePer1M": 0,
+      "origOutputPricePer1M": 0
+    },
+    {
+      "platform": "freepi",
+      "modelId": "glm-5.3-flash",
+      "displayName": "GLM 5.3 Flash",
+      "intelligenceRank": 1,
+      "speedRank": 2,
+      "contextWindow": 1048576,
+      "rpmLimit": 10,
+      "rpdLimit": 250,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": true,
+      "supportsReasoning": true,
+      "tags": [
+        "strong",
+        "free"
+      ],
+      "origInputPricePer1M": 0,
+      "origOutputPricePer1M": 0
+    },
+    {
+      "platform": "freepi",
+      "modelId": "gpt-oss-20b",
+      "displayName": "GPT-OSS 20B",
+      "intelligenceRank": 4,
+      "speedRank": 3,
+      "contextWindow": 131072,
+      "rpmLimit": 10,
+      "rpdLimit": 250,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": false,
+      "supportsReasoning": true,
+      "tags": [
+        "mid",
+        "free"
+      ],
+      "origInputPricePer1M": 0,
+      "origOutputPricePer1M": 0
+    },
+    {
+      "platform": "freepi",
+      "modelId": "hy4-flash",
+      "displayName": "Hy4 Flash",
+      "intelligenceRank": 3,
+      "speedRank": 2,
+      "contextWindow": 1048576,
+      "rpmLimit": 10,
+      "rpdLimit": 250,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": true,
+      "supportsReasoning": true,
+      "tags": [
+        "unknown",
+        "free"
+      ],
+      "origInputPricePer1M": 0,
+      "origOutputPricePer1M": 0
+    },
+    {
+      "platform": "freepi",
+      "modelId": "ling-3.0-flash",
+      "displayName": "Ling 3.0 Flash",
+      "intelligenceRank": 3,
+      "speedRank": 2,
+      "contextWindow": 262144,
+      "rpmLimit": 10,
+      "rpdLimit": 250,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": false,
+      "supportsReasoning": true,
+      "tags": [
+        "mid",
+        "free"
+      ],
+      "origInputPricePer1M": 0,
+      "origOutputPricePer1M": 0
+    },
+    {
+      "platform": "freepi",
+      "modelId": "ling-3.1-flash",
+      "displayName": "Ling 3.1 Flash",
+      "intelligenceRank": 3,
+      "speedRank": 2,
+      "contextWindow": 1048576,
+      "rpmLimit": 10,
+      "rpdLimit": 250,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": false,
+      "supportsReasoning": true,
+      "tags": [
+        "strong",
+        "free"
+      ],
+      "origInputPricePer1M": 0,
+      "origOutputPricePer1M": 0
+    },
+    {
+      "platform": "freepi",
+      "modelId": "qwen3.7-flash",
+      "displayName": "Qwen 3.7 Flash",
+      "intelligenceRank": 3,
+      "speedRank": 2,
+      "contextWindow": 1000000,
+      "rpmLimit": 10,
+      "rpdLimit": 250,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": true,
+      "supportsReasoning": true,
+      "tags": [
+        "mid",
+        "free"
+      ],
+      "origInputPricePer1M": 0,
+      "origOutputPricePer1M": 0
+    },
+    {
+      "platform": "freepi",
+      "modelId": "savant-1.4",
+      "displayName": "Savant 1.4",
+      "intelligenceRank": 2,
+      "speedRank": 3,
+      "contextWindow": 1048576,
+      "rpmLimit": 10,
+      "rpdLimit": 250,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": false,
+      "supportsReasoning": true,
+      "tags": [
+        "unknown",
+        "free"
+      ],
+      "origInputPricePer1M": 0,
+      "origOutputPricePer1M": 0
+    },
+    {
+      "platform": "freepi",
+      "modelId": "solar-mini-4",
+      "displayName": "Solar Mini 4",
+      "intelligenceRank": 4,
+      "speedRank": 2,
+      "contextWindow": 524288,
+      "rpmLimit": 10,
+      "rpdLimit": 250,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": false,
+      "supportsReasoning": true,
+      "tags": [
+        "small",
+        "free"
+      ],
+      "origInputPricePer1M": 0,
+      "origOutputPricePer1M": 0
+    },
+    {
+      "platform": "100milionseek",
+      "modelId": "deepseek-v4.1-flash-free",
+      "displayName": "DeepSeek V4.1 Flash",
+      "intelligenceRank": 2,
+      "speedRank": 2,
+      "contextWindow": 198000,
+      "rpmLimit": 5,
+      "rpdLimit": 250,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": false,
+      "supportsReasoning": true,
+      "tags": [
+        "strong",
+        "free"
+      ],
+      "origInputPricePer1M": 0,
+      "origOutputPricePer1M": 0
+    },
+    {
+      "platform": "aihubmix",
+      "modelId": "glm-5.3-free",
+      "displayName": "GLM 5.3",
+      "intelligenceRank": 1,
+      "speedRank": 3,
+      "contextWindow": 262144,
+      "rpmLimit": 5,
+      "rpdLimit": 100,
+      "monthlyTokenBudget": "",
+      "supportsTools": false,
+      "supportsVision": false,
+      "supportsReasoning": false,
+      "tags": [
+        "strong",
+        "free"
+      ],
+      "origInputPricePer1M": 0.0699,
+      "origOutputPricePer1M": 1.4
+    },
+    {
+      "platform": "openrouter",
+      "modelId": "z-ai/glm-5.3:free",
+      "displayName": "Z.ai: GLM 5.3 (free)",
+      "intelligenceRank": 1,
+      "speedRank": 3,
+      "contextWindow": 1048576,
+      "rpmLimit": 20,
+      "rpdLimit": 50,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": false,
+      "supportsReasoning": true,
+      "tags": [
+        "strong",
+        "free"
+      ],
+      "origInputPricePer1M": 0.0697,
+      "origOutputPricePer1M": 1.4
+    },
+    {
+      "platform": "kilo",
+      "modelId": "z-ai/glm-5.3:free",
+      "displayName": "Z.ai: GLM 5.3 (free)",
+      "intelligenceRank": 1,
+      "speedRank": 3,
+      "contextWindow": 1048576,
+      "rpmLimit": 3,
+      "rpdLimit": 4800,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": false,
+      "supportsReasoning": true,
+      "tags": [
+        "strong",
+        "free"
+      ],
+      "origInputPricePer1M": 0.0697,
+      "origOutputPricePer1M": 1.4
+    },
+    {
+      "platform": "naga",
+      "modelId": "z-ai/glm-5.3:free",
+      "displayName": "GLM 5.3",
+      "intelligenceRank": 1,
+      "speedRank": 3,
+      "contextWindow": 262144,
+      "rpmLimit": 10,
+      "rpdLimit": 100,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": false,
+      "supportsReasoning": true,
+      "tags": [
+        "strong",
+        "free"
+      ],
+      "origInputPricePer1M": 0.0697,
+      "origOutputPricePer1M": 1.4
+    },
+    {
+      "platform": "kilo",
+      "modelId": "~z-ai/glm-latest:free",
+      "displayName": "Z.ai: GLM Latest (free)",
+      "intelligenceRank": 2,
+      "speedRank": 3,
+      "contextWindow": 1048576,
+      "rpmLimit": 3,
+      "rpdLimit": 4800,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": false,
+      "supportsReasoning": true,
+      "tags": [
+        "unknown",
+        "free"
+      ],
+      "origInputPricePer1M": 1.4,
+      "origOutputPricePer1M": 4.4
+    },
+    {
+      "platform": "router9",
+      "modelId": "minimax/minimax-m3",
+      "displayName": "Minimax M3",
+      "intelligenceRank": 2,
+      "speedRank": 3,
+      "contextWindow": 1048576,
+      "rpmLimit": 15,
+      "rpdLimit": 30,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": true,
+      "supportsReasoning": true,
+      "tags": [
+        "strong",
+        "free"
+      ],
+      "origInputPricePer1M": 0.45,
+      "origOutputPricePer1M": 1.8
+    },
+    {
+      "platform": "experientiallabs",
+      "modelId": "deepseek-v4.1-flash",
+      "displayName": "DeepSeek V4.1 Flash",
+      "intelligenceRank": 1,
+      "speedRank": 2,
+      "contextWindow": 1048576,
+      "rpmLimit": 13,
+      "rpdLimit": 3409,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": true,
+      "supportsReasoning": true,
+      "tags": [
+        "strong",
+        "free"
+      ],
+      "origInputPricePer1M": 0.3,
+      "origOutputPricePer1M": 1.2
+    },
+    {
+      "platform": "nous",
+      "modelId": "stepfun/step-3.7-flash:free",
+      "displayName": "Step 3.7 Flash",
+      "intelligenceRank": 2,
+      "speedRank": 2,
+      "contextWindow": 256000,
+      "rpmLimit": 50,
+      "rpdLimit": 1000,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": true,
+      "supportsReasoning": true,
+      "tags": [
+        "mid",
+        "free"
+      ],
+      "origInputPricePer1M": 0,
+      "origOutputPricePer1M": 0
+    },
+    {
+      "platform": "experientiallabs",
+      "modelId": "jev-latest",
+      "displayName": "Jev",
+      "intelligenceRank": 3,
+      "speedRank": 3,
+      "contextWindow": 32000,
+      "rpmLimit": 15,
+      "rpdLimit": 1000,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": false,
+      "supportsReasoning": true,
+      "tags": [
+        "strong",
+        "free"
+      ],
+      "origInputPricePer1M": 0.042,
+      "origOutputPricePer1M": 0
+    },
+    {
+      "platform": "experientiallabs",
+      "modelId": "gpt-6-luna",
+      "displayName": "GPT-6 Luna",
+      "intelligenceRank": 2,
+      "speedRank": 3,
+      "contextWindow": 1050000,
+      "rpmLimit": 60,
+      "rpdLimit": 5000,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": true,
+      "supportsReasoning": true,
+      "tags": [
+        "frontier",
+        "free"
+      ],
+      "origInputPricePer1M": 0.1,
+      "origOutputPricePer1M": 0.5
+    },
+    {
+      "platform": "typhoon",
+      "modelId": "typhoon-v2.5-30b-a3b-instruct",
+      "displayName": "typhoon-v2.5-30b-a3b-instruct",
+      "intelligenceRank": 3,
+      "speedRank": 4,
+      "contextWindow": 256000,
+      "rpmLimit": 200,
+      "rpdLimit": 1000,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": false,
+      "supportsReasoning": true,
+      "tags": [
+        "small",
+        "free"
+      ],
+      "origInputPricePer1M": 0,
+      "origOutputPricePer1M": 0
+    },
+    {
+      "platform": "nous",
+      "modelId": "upstage/solar-mini4:free",
+      "displayName": "Upstage: Solar Mini 4",
+      "intelligenceRank": 3,
+      "speedRank": 3,
+      "contextWindow": 524288,
+      "rpmLimit": 50,
+      "rpdLimit": 1000,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": false,
+      "supportsReasoning": true,
+      "tags": [
+        "small",
+        "free"
+      ],
+      "origInputPricePer1M": 0,
+      "origOutputPricePer1M": 0
+    },
+    {
+      "platform": "experientiallabs",
+      "modelId": "clef",
+      "displayName": "Clef",
+      "intelligenceRank": 3,
+      "speedRank": 3,
+      "contextWindow": 131072,
+      "rpmLimit": 15,
+      "rpdLimit": 1000,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": false,
+      "supportsReasoning": false,
+      "tags": [
+        "unknown",
+        "free"
+      ],
+      "origInputPricePer1M": 0,
+      "origOutputPricePer1M": 0
+    },
+    {
+      "platform": "experientiallabs",
+      "modelId": "gpt-6-luna-decisions",
+      "displayName": "GPT-6 Luna Decisions",
+      "intelligenceRank": 3,
+      "speedRank": 3,
+      "contextWindow": 922000,
+      "rpmLimit": 15,
+      "rpdLimit": 1000,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": true,
+      "supportsReasoning": false,
+      "tags": [
+        "unknown",
+        "free"
+      ],
+      "origInputPricePer1M": 0,
+      "origOutputPricePer1M": 0
+    },
+    {
+      "platform": "nous",
+      "modelId": "tencent/hy4-flash:free",
+      "displayName": "Tencent: Hy4 flash",
+      "intelligenceRank": 3,
+      "speedRank": 2,
+      "contextWindow": 1048576,
+      "rpmLimit": 50,
+      "rpdLimit": 1000,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": true,
+      "supportsReasoning": true,
+      "tags": [
+        "unknown",
+        "free"
+      ],
+      "origInputPricePer1M": 0.04375,
+      "origOutputPricePer1M": 0.175625
+    },
+    {
       "platform": "synap",
       "modelId": "qwen3-coder-30b",
       "displayName": "Qwen3 Coder 30B",
@@ -8034,168 +9727,6 @@
       ],
       "origInputPricePer1M": 0,
       "origOutputPricePer1M": 0
-    },
-    {
-      "platform": "pollinations",
-      "modelId": "openai-fast",
-      "displayName": "OpenAI Fast (Pollinations, keyless)",
-      "intelligenceRank": 6,
-      "speedRank": 2,
-      "released": "2025-01",
-      "sizeLabel": "Small",
-      "contextWindow": 128000,
-      "rpmLimit": 2,
-      "rpdLimit": 2880,
-      "monthlyTokenBudget": "anonymous",
-      "supportsTools": true,
-      "supportsVision": false,
-      "supportsReasoning": true,
-      "origInputPricePer1M": 0.15,
-      "origOutputPricePer1M": 0.6,
-      "tags": [
-        "strong",
-        "free"
-      ]
-    },
-    {
-      "platform": "nararouter",
-      "modelId": "agnes-2.0-flash",
-      "displayName": "Agnes 2.0 Flash",
-      "intelligenceRank": 4,
-      "speedRank": 2,
-      "contextWindow": 512000,
-      "rpmLimit": 15,
-      "rpdLimit": 1000,
-      "monthlyTokenBudget": "",
-      "supportsTools": true,
-      "supportsVision": true,
-      "supportsReasoning": true,
-      "tags": [
-        "mid",
-        "free"
-      ],
-      "origInputPricePer1M": 0.03,
-      "origOutputPricePer1M": 0.11
-    },
-    {
-      "platform": "nararouter",
-      "modelId": "stepfun-3.7-flash",
-      "displayName": "Step 3.7 Flash",
-      "intelligenceRank": 4,
-      "speedRank": 2,
-      "contextWindow": 262000,
-      "rpmLimit": 15,
-      "rpdLimit": 1000,
-      "monthlyTokenBudget": "",
-      "supportsTools": true,
-      "supportsVision": true,
-      "supportsReasoning": true,
-      "tags": [
-        "mid",
-        "free"
-      ],
-      "origInputPricePer1M": 0.04,
-      "origOutputPricePer1M": 0.23
-    },
-    {
-      "platform": "nararouter",
-      "modelId": "mistral-medium-3-5",
-      "displayName": "Mistral Medium 3.5",
-      "intelligenceRank": 2,
-      "speedRank": 3,
-      "contextWindow": 256000,
-      "rpmLimit": 15,
-      "rpdLimit": 1000,
-      "monthlyTokenBudget": "",
-      "supportsTools": true,
-      "supportsVision": true,
-      "supportsReasoning": true,
-      "tags": [
-        "mid",
-        "free"
-      ],
-      "origInputPricePer1M": 0.3,
-      "origOutputPricePer1M": 1.5
-    },
-    {
-      "platform": "nararouter",
-      "modelId": "mistral-large",
-      "displayName": "Mistral Large",
-      "intelligenceRank": 2,
-      "speedRank": 4,
-      "contextWindow": 252000,
-      "rpmLimit": 15,
-      "rpdLimit": 1000,
-      "monthlyTokenBudget": "",
-      "supportsTools": true,
-      "supportsVision": true,
-      "supportsReasoning": false,
-      "tags": [
-        "mid",
-        "free"
-      ],
-      "origInputPricePer1M": 0.15,
-      "origOutputPricePer1M": 0.45
-    },
-    {
-      "platform": "nararouter",
-      "modelId": "agnes-2.5-flash",
-      "displayName": "Agnes 2.5 Flash",
-      "intelligenceRank": 4,
-      "speedRank": 2,
-      "contextWindow": 512000,
-      "rpmLimit": 15,
-      "rpdLimit": 1000,
-      "monthlyTokenBudget": "",
-      "supportsTools": true,
-      "supportsVision": true,
-      "supportsReasoning": true,
-      "tags": [
-        "mid",
-        "free"
-      ],
-      "origInputPricePer1M": 0.06,
-      "origOutputPricePer1M": 0.18
-    },
-    {
-      "platform": "nararouter",
-      "modelId": "laguna-s-2.1",
-      "displayName": "Laguna S 2.1",
-      "intelligenceRank": 3,
-      "speedRank": 3,
-      "contextWindow": 262000,
-      "rpmLimit": 15,
-      "rpdLimit": 1000,
-      "monthlyTokenBudget": "",
-      "supportsTools": true,
-      "supportsVision": false,
-      "supportsReasoning": true,
-      "tags": [
-        "mid",
-        "free"
-      ],
-      "origInputPricePer1M": 0.1,
-      "origOutputPricePer1M": 0.2
-    },
-    {
-      "platform": "nararouter",
-      "modelId": "ling-3.0-flash-free",
-      "displayName": "Ling 3.0 Flash Free",
-      "intelligenceRank": 3,
-      "speedRank": 2,
-      "contextWindow": 262000,
-      "rpmLimit": 15,
-      "rpdLimit": 1000,
-      "monthlyTokenBudget": "",
-      "supportsTools": true,
-      "supportsVision": false,
-      "supportsReasoning": false,
-      "tags": [
-        "mid",
-        "free"
-      ],
-      "origInputPricePer1M": 0.02,
-      "origOutputPricePer1M": 0.06
     },
     {
       "platform": "openadapter",
@@ -10076,26 +11607,6 @@
       "origOutputPricePer1M": 3.5
     },
     {
-      "platform": "nararouter",
-      "modelId": "nemotron-3-ultra",
-      "displayName": "Nemotron 3 Ultra",
-      "intelligenceRank": 1,
-      "speedRank": 4,
-      "contextWindow": 1000000,
-      "rpmLimit": 15,
-      "rpdLimit": 1000,
-      "monthlyTokenBudget": "",
-      "supportsTools": true,
-      "supportsVision": false,
-      "supportsReasoning": true,
-      "tags": [
-        "mid",
-        "free"
-      ],
-      "origInputPricePer1M": 0.65,
-      "origOutputPricePer1M": 3.25
-    },
-    {
       "platform": "openadapter",
       "modelId": "free/minimax-m2-7",
       "displayName": "MiniMax: MiniMax M2.7 (free)",
@@ -10214,46 +11725,6 @@
       ],
       "origInputPricePer1M": 0,
       "origOutputPricePer1M": 0
-    },
-    {
-      "platform": "nararouter",
-      "modelId": "muse-spark-1.2-contributor-free",
-      "displayName": "Muse Spark 1.2 Contributor",
-      "intelligenceRank": 2,
-      "speedRank": 3,
-      "contextWindow": 1000000,
-      "rpmLimit": 15,
-      "rpdLimit": 1000,
-      "monthlyTokenBudget": "",
-      "supportsTools": true,
-      "supportsVision": true,
-      "supportsReasoning": true,
-      "tags": [
-        "frontier",
-        "free"
-      ],
-      "origInputPricePer1M": 0.1,
-      "origOutputPricePer1M": 0.2
-    },
-    {
-      "platform": "nararouter",
-      "modelId": "minimax-m3-free",
-      "displayName": "Minimax M3 Free",
-      "intelligenceRank": 2,
-      "speedRank": 3,
-      "contextWindow": 1000000,
-      "rpmLimit": 15,
-      "rpdLimit": 1000,
-      "monthlyTokenBudget": "",
-      "supportsTools": true,
-      "supportsVision": true,
-      "supportsReasoning": true,
-      "tags": [
-        "strong",
-        "free"
-      ],
-      "origInputPricePer1M": 0.45,
-      "origOutputPricePer1M": 1.2
     },
     {
       "platform": "bailu",
@@ -11093,246 +12564,6 @@
       "origOutputPricePer1M": 0.334
     },
     {
-      "platform": "freeinference",
-      "modelId": "glm-5.3-flash",
-      "displayName": "GLM-5.3 Flash",
-      "intelligenceRank": 1,
-      "speedRank": 2,
-      "contextWindow": 1000000,
-      "rpmLimit": 15,
-      "rpdLimit": 1000,
-      "monthlyTokenBudget": "",
-      "supportsTools": true,
-      "supportsVision": true,
-      "supportsReasoning": true,
-      "tags": [
-        "strong",
-        "free"
-      ],
-      "origInputPricePer1M": 0.3,
-      "origOutputPricePer1M": 1
-    },
-    {
-      "platform": "freeinference",
-      "modelId": "minimax-m3",
-      "displayName": "MiniMax M3",
-      "intelligenceRank": 2,
-      "speedRank": 3,
-      "contextWindow": 1048576,
-      "rpmLimit": 15,
-      "rpdLimit": 1000,
-      "monthlyTokenBudget": "",
-      "supportsTools": true,
-      "supportsVision": true,
-      "supportsReasoning": true,
-      "tags": [
-        "strong",
-        "free"
-      ],
-      "origInputPricePer1M": 0.5,
-      "origOutputPricePer1M": 2
-    },
-    {
-      "platform": "freeinference",
-      "modelId": "qwen3.6-35b",
-      "displayName": "Qwen3.6 35B (high speed)",
-      "intelligenceRank": 2,
-      "speedRank": 4,
-      "contextWindow": 262144,
-      "rpmLimit": 15,
-      "rpdLimit": 1000,
-      "monthlyTokenBudget": "",
-      "supportsTools": true,
-      "supportsVision": true,
-      "supportsReasoning": false,
-      "tags": [
-        "mid",
-        "free"
-      ],
-      "origInputPricePer1M": 0.08,
-      "origOutputPricePer1M": 0.28
-    },
-    {
-      "platform": "freeinference",
-      "modelId": "deepseek-v4-flash",
-      "displayName": "DeepSeek V4 Flash (high speed)",
-      "intelligenceRank": 1,
-      "speedRank": 2,
-      "contextWindow": 1000000,
-      "rpmLimit": 15,
-      "rpdLimit": 1000,
-      "monthlyTokenBudget": "",
-      "supportsTools": true,
-      "supportsVision": false,
-      "supportsReasoning": true,
-      "tags": [
-        "strong",
-        "free"
-      ],
-      "origInputPricePer1M": 0.44,
-      "origOutputPricePer1M": 1.32
-    },
-    {
-      "platform": "nararouter",
-      "modelId": "agnes-3-flash",
-      "displayName": "Agnes 3 Flash",
-      "intelligenceRank": 4,
-      "speedRank": 2,
-      "contextWindow": 512000,
-      "rpmLimit": 15,
-      "rpdLimit": 1000,
-      "monthlyTokenBudget": "",
-      "supportsTools": true,
-      "supportsVision": true,
-      "supportsReasoning": true,
-      "tags": [
-        "strong",
-        "free"
-      ],
-      "origInputPricePer1M": 0,
-      "origOutputPricePer1M": 0
-    },
-    {
-      "platform": "nararouter",
-      "modelId": "ling-3.0-flash-sante-free",
-      "displayName": "Ling 3.0 Flash Sante Free",
-      "intelligenceRank": 3,
-      "speedRank": 2,
-      "contextWindow": 262000,
-      "rpmLimit": 15,
-      "rpdLimit": 1000,
-      "monthlyTokenBudget": "",
-      "supportsTools": true,
-      "supportsVision": false,
-      "supportsReasoning": true,
-      "tags": [
-        "mid",
-        "free"
-      ],
-      "origInputPricePer1M": 0,
-      "origOutputPricePer1M": 0
-    },
-    {
-      "platform": "nararouter",
-      "modelId": "longcat-2.5",
-      "displayName": "LongCat 2.5",
-      "intelligenceRank": 2,
-      "speedRank": 3,
-      "contextWindow": 1000000,
-      "rpmLimit": 15,
-      "rpdLimit": 1000,
-      "monthlyTokenBudget": "",
-      "supportsTools": true,
-      "supportsVision": false,
-      "supportsReasoning": true,
-      "tags": [
-        "strong",
-        "free"
-      ],
-      "origInputPricePer1M": 0,
-      "origOutputPricePer1M": 0
-    },
-    {
-      "platform": "nararouter",
-      "modelId": "nemotron-3-super-free",
-      "displayName": "Nemotron 3 Super Free",
-      "intelligenceRank": 2,
-      "speedRank": 3,
-      "contextWindow": 262000,
-      "rpmLimit": 15,
-      "rpdLimit": 1000,
-      "monthlyTokenBudget": "",
-      "supportsTools": true,
-      "supportsVision": false,
-      "supportsReasoning": true,
-      "tags": [
-        "mid",
-        "free"
-      ],
-      "origInputPricePer1M": 0,
-      "origOutputPricePer1M": 0
-    },
-    {
-      "platform": "nararouter",
-      "modelId": "nemotron-3-ultra-free",
-      "displayName": "Nemotron 3 Ultra Free",
-      "intelligenceRank": 1,
-      "speedRank": 4,
-      "contextWindow": 1000000,
-      "rpmLimit": 15,
-      "rpdLimit": 1000,
-      "monthlyTokenBudget": "",
-      "supportsTools": true,
-      "supportsVision": false,
-      "supportsReasoning": true,
-      "tags": [
-        "mid",
-        "free"
-      ],
-      "origInputPricePer1M": 0,
-      "origOutputPricePer1M": 0
-    },
-    {
-      "platform": "nararouter",
-      "modelId": "nemotron-3.5-lightning-free",
-      "displayName": "Nemotron 3.5 Lightning",
-      "intelligenceRank": 2,
-      "speedRank": 3,
-      "contextWindow": 1000000,
-      "rpmLimit": 15,
-      "rpdLimit": 1000,
-      "monthlyTokenBudget": "",
-      "supportsTools": true,
-      "supportsVision": false,
-      "supportsReasoning": true,
-      "tags": [
-        "mid",
-        "free"
-      ],
-      "origInputPricePer1M": 0.07,
-      "origOutputPricePer1M": 0.2
-    },
-    {
-      "platform": "nararouter",
-      "modelId": "space-bunny-alpha",
-      "displayName": "Space Bunny Alpha",
-      "intelligenceRank": 2,
-      "speedRank": 3,
-      "contextWindow": 1000000,
-      "rpmLimit": 15,
-      "rpdLimit": 1000,
-      "monthlyTokenBudget": "",
-      "supportsTools": true,
-      "supportsVision": true,
-      "supportsReasoning": true,
-      "tags": [
-        "frontier",
-        "free"
-      ],
-      "origInputPricePer1M": 0,
-      "origOutputPricePer1M": 0
-    },
-    {
-      "platform": "nararouter",
-      "modelId": "space-bunny-alpha-bynara",
-      "displayName": "Space Bunny Alpha byNara",
-      "intelligenceRank": 2,
-      "speedRank": 3,
-      "contextWindow": 1000000,
-      "rpmLimit": 15,
-      "rpdLimit": 1000,
-      "monthlyTokenBudget": "",
-      "supportsTools": true,
-      "supportsVision": true,
-      "supportsReasoning": true,
-      "tags": [
-        "frontier",
-        "free"
-      ],
-      "origInputPricePer1M": 0,
-      "origOutputPricePer1M": 0
-    },
-    {
       "platform": "openadapter",
       "modelId": "GPT-6-Luna",
       "displayName": "GPT-6 Luna",
@@ -11351,46 +12582,6 @@
       ],
       "origInputPricePer1M": 0.1,
       "origOutputPricePer1M": 0.5
-    },
-    {
-      "platform": "nararouter",
-      "modelId": "ling-3.0-flash-fin-free",
-      "displayName": "Ling 3.0 Flash Fin Free",
-      "intelligenceRank": 3,
-      "speedRank": 2,
-      "contextWindow": 262000,
-      "rpmLimit": 15,
-      "rpdLimit": 1000,
-      "monthlyTokenBudget": "",
-      "supportsTools": true,
-      "supportsVision": false,
-      "supportsReasoning": true,
-      "tags": [
-        "mid",
-        "free"
-      ],
-      "origInputPricePer1M": 0,
-      "origOutputPricePer1M": 0
-    },
-    {
-      "platform": "nararouter",
-      "modelId": "exo-stealh",
-      "displayName": "Exo Stealh",
-      "intelligenceRank": 2,
-      "speedRank": 3,
-      "contextWindow": 1000000,
-      "rpmLimit": 15,
-      "rpdLimit": 1000,
-      "monthlyTokenBudget": "",
-      "supportsTools": true,
-      "supportsVision": true,
-      "supportsReasoning": true,
-      "tags": [
-        "frontier",
-        "free"
-      ],
-      "origInputPricePer1M": 0,
-      "origOutputPricePer1M": 0
     },
     {
       "platform": "charmhyper",
@@ -11431,26 +12622,6 @@
       "origOutputPricePer1M": 1.31
     },
     {
-      "platform": "nararouter",
-      "modelId": "minimax-m3.1-flash:free",
-      "displayName": "MiniMax M3.1 Flash Free",
-      "intelligenceRank": 3,
-      "speedRank": 2,
-      "contextWindow": 1000000,
-      "rpmLimit": 15,
-      "rpdLimit": 1000,
-      "monthlyTokenBudget": "",
-      "supportsTools": true,
-      "supportsVision": true,
-      "supportsReasoning": true,
-      "tags": [
-        "strong",
-        "free"
-      ],
-      "origInputPricePer1M": 0.15,
-      "origOutputPricePer1M": 0.6
-    },
-    {
       "platform": "openadapter",
       "modelId": "MiniMax-M3.1-Flash",
       "displayName": "MiniMax M3.1 Flash Free",
@@ -11469,66 +12640,6 @@
       ],
       "origInputPricePer1M": 0.15,
       "origOutputPricePer1M": 0.6
-    },
-    {
-      "platform": "freeinference",
-      "modelId": "glm-5.3",
-      "displayName": "GLM-5.3",
-      "intelligenceRank": 1,
-      "speedRank": 3,
-      "contextWindow": 1000000,
-      "rpmLimit": 15,
-      "rpdLimit": 1000,
-      "monthlyTokenBudget": "",
-      "supportsTools": true,
-      "supportsVision": false,
-      "supportsReasoning": true,
-      "tags": [
-        "strong",
-        "free"
-      ],
-      "origInputPricePer1M": 2.8,
-      "origOutputPricePer1M": 8.8
-    },
-    {
-      "platform": "freeinference",
-      "modelId": "deepseek-v4.1-flash",
-      "displayName": "DeepSeek V4.1 Flash",
-      "intelligenceRank": 1,
-      "speedRank": 2,
-      "contextWindow": 1000000,
-      "rpmLimit": 15,
-      "rpdLimit": 1000,
-      "monthlyTokenBudget": "",
-      "supportsTools": true,
-      "supportsVision": true,
-      "supportsReasoning": true,
-      "tags": [
-        "strong",
-        "free"
-      ],
-      "origInputPricePer1M": 0.6,
-      "origOutputPricePer1M": 2.4
-    },
-    {
-      "platform": "freeinference",
-      "modelId": "minimax-m3.1-flash",
-      "displayName": "minimax-m3.1-flash",
-      "intelligenceRank": 3,
-      "speedRank": 2,
-      "contextWindow": 1000000,
-      "rpmLimit": 15,
-      "rpdLimit": 1000,
-      "monthlyTokenBudget": "",
-      "supportsTools": true,
-      "supportsVision": true,
-      "supportsReasoning": true,
-      "tags": [
-        "strong",
-        "free"
-      ],
-      "origInputPricePer1M": 0.2,
-      "origOutputPricePer1M": 0.8
     },
     {
       "platform": "unorouter",

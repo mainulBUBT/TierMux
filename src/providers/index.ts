@@ -78,7 +78,9 @@ const COMPAT: Array<OpenAICompatOpts & { keyUrl?: string }> = [
   { platform: 'oneaiapikey', name: "One AI API Key", baseUrl: "https://api.oneaiapikey.com/v1", skipPreflight: true, timeoutMs: 600000, keyUrl: "https://oneaiapikey.com" }, // auto-synced
   { platform: 'scnet', name: "SCNet", baseUrl: "https://api.scnet.cn/v1", skipPreflight: true, timeoutMs: 600000, keyUrl: "https://www.scnet.cn" }, // auto-synced
   { platform: 'speka', name: "Speka", baseUrl: "https://speka.me/v1", skipPreflight: true, timeoutMs: 600000, keyUrl: "https://speka.me" }, // auto-synced
-  { platform: 'synap', name: "Synap by Linkrra", baseUrl: "https://synap402.com/v1", skipPreflight: true, timeoutMs: 600000, keyUrl: "https://synap402.com/ai/account.html" }, // auto-synced
+  { platform: '100milionseek', name: "100milionseek", baseUrl: "https://100milionseek.top/v1", skipPreflight: true, timeoutMs: 600000, keyUrl: "https://100milionseek.top/dashboard" }, // auto-synced
+  { platform: 'freeinference', name: "FreeInference", baseUrl: "https://freeinference.org/v1", skipPreflight: true, timeoutMs: 600000, keyUrl: "https://freeinference.org" }, // auto-synced
+  { platform: 'freepi', name: "Freepi", baseUrl: "https://inference.freepi.ai/v1", skipPreflight: true, timeoutMs: 600000, keyUrl: "https://freepi.ai/dashboard/api" }, // auto-synced
 ];
 
 const providers = new Map<Platform, BaseProvider>();
