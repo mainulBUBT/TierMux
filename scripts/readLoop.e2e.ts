@@ -206,6 +206,46 @@ async function main() {
     ok('agent: the same read is still verbatim too', !stubbed(agent, agent.calls.length - 1));
   }
 
+  // ── 5. Cross-turn read cache: same read next turn served (verified), changed file re-read ───
+  {
+    const cache = new Map<string, { result: string; stamps: string }>();
+    const readStep = { toolCalls: [{ toolName: 'readFile', input: { path: 'A.php' } }] };
+    const m1 = createMockModel([readStep, { text: 'one' }] as never, 'cache-t1');
+    await run(m1, 'agent', { readCache: cache });
+    ok('turn 1 read the file for real (cache filled)', cache.size === 1, `${cache.size}`);
+    const m2 = createMockModel([readStep, { text: 'two' }] as never, 'cache-t2');
+    await run(m2, 'agent', { readCache: cache });
+    ok('turn 2 same read served from the session cache, not re-run', JSON.stringify(m2.calls[1]?.messages ?? '').includes("session's earlier readFile"));
+    fs.appendFileSync(path.join(root, 'A.php'), '\n// changed between turns\n');
+    const m3 = createMockModel([readStep, { text: 'three' }] as never, 'cache-t3');
+    await run(m3, 'agent', { readCache: cache });
+    const t3 = JSON.stringify(m3.calls[1]?.messages ?? '');
+    ok('turn 3 file changed → fresh read with new content, no cache note', !t3.includes("session's earlier readFile") && t3.includes('changed between turns'));
+  }
+
+  // ── 6. A read-only command between reads keeps the cache; a mutating one busts it ──────────
+  {
+    const ro = createMockModel([
+      { toolCalls: [{ toolName: 'readFile', input: { path: 'A.php' } }] },
+      { toolCalls: [{ toolName: 'runCommand', input: { command: 'git log --oneline -3' } }] },
+      { toolCalls: [{ toolName: 'readFile', input: { path: 'A.php' } }] },
+      { text: 'done' },
+    ] as never, 'cache-ro-command');
+    await run(ro, 'agent');
+    const roLast = JSON.stringify(ro.calls.at(-1)?.messages ?? '');
+    ok('a read-only command between reads keeps the cache (second read served, not re-run)', roLast.includes('Identical readFile call #2'), roLast.slice(roLast.indexOf('Identical readFile') - 20, roLast.indexOf('Identical readFile') + 60));
+
+    const mut = createMockModel([
+      { toolCalls: [{ toolName: 'readFile', input: { path: 'B.php' } }] },
+      { toolCalls: [{ toolName: 'runCommand', input: { command: "printf '// MUTATED-BY-COMMAND\\n' >> B.php" } }] },
+      { toolCalls: [{ toolName: 'readFile', input: { path: 'B.php' } }] },
+      { text: 'done' },
+    ] as never, 'cache-mut-command');
+    await run(mut, 'agent', { onPermissionAsk: async () => 'once' });
+    const mutLast = JSON.stringify(mut.calls.at(-1)?.messages ?? '');
+    ok('a mutating command clears the cache — the re-read is fresh, never the pre-write copy', mutLast.includes('MUTATED-BY-COMMAND') && !mutLast.includes('Identical readFile call'), mutLast.includes('MUTATED-BY-COMMAND') ? 'marker present' : 'marker MISSING');
+  }
+
   fs.rmSync(root, { recursive: true, force: true });
   console.log(bad === 0 ? '\nRepeat-read backstop and ask-mode wrap-up hold.' : `\n${bad} FAILED`);
   process.exit(bad === 0 ? 0 : 1);

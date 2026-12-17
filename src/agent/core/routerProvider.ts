@@ -16,6 +16,7 @@ import type { ChatMessage, ChatCompletionChunk, ChatToolChoice, ChatToolDefiniti
 import { platformFlattensContent, resolveProvider } from '../../providers';
 import { ProviderHttpError } from '../../providers/base';
 import { selectModel, setModelSources, soonestRecoveryMs, getApiKeysFor, recordOutcome, recordRequest, recordLatency, noteModelFailure, noteQuotaHeaders, noteRetryAfter, isModelUnavailable, isFreeTierRefusal, noteFreeTierExhausted, rationaleForServed, isInCooldown, findCatalogModel, type ModelSources, type SelectionRationale } from '../../router/picker';
+import { isFreeLane } from '../executionProfile';
 import { estimateMessagesTokens, estimateTokens } from '../budget';
 import { ThinkStripper, stripThinkTags, reasoningFromDelta } from '../../util/thinkTags';
 import { adoptInlineToolCalls, foldNamelessToolCalls, sanitizeToolName } from '../toolArgs';
@@ -162,7 +163,10 @@ function streamIdleTimeoutMs(): number {
  *  case (every candidate unresponsive) at roughly this plus one connect timeout, instead of
  *  candidates × timeout. `tiermux.agent.chainDeadlineMs` (default 60 000, lowered from 120 000
  *  on 2026-11-11: a silent multi-minute walk to a first token reads as a hang to the user —
- *  past a minute the honest chain report beats another cold candidate). */
+ *  past a minute the honest chain report beats another cold candidate). EXCEPT: at least TWO
+ *  candidates are always dialled (enforced at the call sites) — the defaults collide exactly
+ *  (silent-head gate 60s = deadline 60s), so the deadline used to refuse candidate #2 unread:
+ *  Auto looked stuck, then died, without failover ever reaching a working model (2026-12-13). */
 function chainDeadlineMs(): number {
   return agentNumberSetting('chainDeadlineMs', 60_000);
 }
@@ -487,9 +491,14 @@ export function toRouterMessages(prompt: LanguageModelV4CallOptions['prompt']): 
   return msgs;
 }
 
-/** `inputExamples` folded into the description — the OpenAI-shaped wire has no field for them. */
+/** `inputExamples` folded into the description — the OpenAI-shaped wire has no field for them.
+ *  Folded examples ride EVERY step of a turn, so the fold is capped at 2 (2026-12-13 free-lane
+ *  prefill diet): the first two carry the call shape a weak model mimics; the rest mostly
+ *  restate modes the description prose already names, and on TPM-limited free gateways each
+ *  resent line is rate-limit budget burned 15–25× per turn. */
+const MAX_FOLDED_EXAMPLES = 2;
 function describeWithExamples(t: LanguageModelV4FunctionTool): string | undefined {
-  const examples = t.inputExamples ?? [];
+  const examples = (t.inputExamples ?? []).slice(0, MAX_FOLDED_EXAMPLES);
   if (examples.length === 0) return t.description;
   const lines = examples.map((e) => JSON.stringify(e.input)).join('\n');
   return `${t.description ?? ''}\n\nInput examples:\n${lines}`.trim();
@@ -739,7 +748,19 @@ const STICKY_SLOW_FIRST_BYTE_MS = 20_000;
 /** Last model that served each conversation, so the next TURN starts on it (cross-turn prompt
  *  cache stays warm; see the session-sticky seed inside candidatesForStep). Provider instances
  *  are per-turn, so this map is the only thing that carries the choice across the boundary. */
-const sessionSticky = new Map<string, { platform: Platform; modelId: string }>();
+const sessionSticky = new Map<string, { platform: Platform; modelId: string; displaced?: Array<{ platform: Platform; modelId: string }> }>();
+
+/** Reasoning effort for one candidate. An explicit user choice always wins. Unset: free
+ *  reasoning lanes (keyless kilo/opencode open-weight models) default to 'low' (2026-12-13
+ *  free-model optimization) — a medium/high thinking budget on a free reasoning model is
+ *  seconds-to-minutes of thought before the first tool call, and most agentic steps are
+ *  pattern-matching, not deliberation. Everything else keeps the historical 'medium', so
+ *  keyed/paid lanes see no behavior change. */
+function effortForCandidate(c: Candidate, explicit?: ReasoningEffort): ReasoningEffort {
+  if (explicit) return explicit;
+  const meta = findCatalogModel(c.platform, c.modelId);
+  return meta?.supportsReasoning && isFreeLane(meta) ? 'low' : 'medium';
+}
 const SESSION_STICKY_MAX = 64;
 
 function abortableSleep(ms: number, signal: AbortSignal | undefined): Promise<void> {
@@ -779,7 +800,7 @@ function createPickerProvider(providerOpts: RouterProviderOptions): LanguageMode
    *  must not outlive their cooldown. agentBench 2026-11-04: kilo answered 429 once, pollinations
    *  took over and kept all 17 remaining steps at ~50s each, hitting the 900s timeout, where kilo's
    *  steps took ~4s. Going back to a preferred model is not routing to a weaker one. */
-  let displaced: Candidate[] = [];
+  let displaced: Array<{ platform: Platform; modelId: string }> = [];
   const noteServed = (c: Candidate, chain: Candidate[]): void => {
     if (!isSticky(c)) displaced = chain.slice(0, chain.findIndex((x) => x.platform === c.platform && x.modelId === c.modelId));
     sticky = c;
@@ -787,7 +808,10 @@ function createPickerProvider(providerOpts: RouterProviderOptions): LanguageMode
     // candidatesForStep); bounded, oldest-first eviction.
     if (providerOpts.sessionId) {
       if (sessionSticky.size >= SESSION_STICKY_MAX) sessionSticky.delete(sessionSticky.keys().next().value as string);
-      sessionSticky.set(providerOpts.sessionId, { platform: c.platform, modelId: c.modelId });
+      // The displaced list rides along: without it the next turn seeded the failover winner with
+      // an empty displaced, so a preferred model coming back from cooldown NEVER re-took the
+      // lead across turns — the slow stand-in became the permanent resident (2026-12-13).
+      sessionSticky.set(providerOpts.sessionId, { platform: c.platform, modelId: c.modelId, displaced: displaced.map((p) => ({ platform: p.platform, modelId: p.modelId })) });
     }
   };
   /** agentBench 2026-11-12: pollinations took ~41s to first byte on every step and stayed first
@@ -827,7 +851,7 @@ function createPickerProvider(providerOpts: RouterProviderOptions): LanguageMode
         const keys = await getApiKeysFor(prev.platform);
         if (keys.length > 0) {
           sticky = { platform: prev.platform, modelId: prev.modelId, apiKeys: keys };
-          displaced = [];
+          displaced = prev.displaced ?? [];
           diagLog('rp.sticky', `session resumes on ${prev.platform}::${prev.modelId} (served the previous turn)`);
         }
       }
@@ -875,6 +899,9 @@ function createPickerProvider(providerOpts: RouterProviderOptions): LanguageMode
       const refusals: FreeTierRefusals = { anonymous: false, keyed: false };
       const attempts: string[] = [];
       const startedAt = Date.now();
+      // Candidates actually dialled this step — the chain deadline may not refuse the first
+      // failover (see chainDeadlineMs). Fast failures (429 in ms) never approach it either way.
+      let dialedCandidates = 0;
       // Open-ended on purpose: when the sticky head fails, `extend` appends the picker chain
       // and the same loop keeps walking it.
       for (let i = 0; ; i++) {
@@ -885,7 +912,7 @@ function createPickerProvider(providerOpts: RouterProviderOptions): LanguageMode
         const c = candidates[i];
         const provider = resolveProvider(c.platform, c.modelId);
         if (!provider) continue;
-        if (Date.now() - startedAt > chainDeadlineMs()) {
+        if (dialedCandidates >= 2 && Date.now() - startedAt > chainDeadlineMs()) {
           attempts.push(`${c.platform}::${c.modelId} not started (chain deadline reached)`);
           break;
         }
@@ -896,14 +923,20 @@ function createPickerProvider(providerOpts: RouterProviderOptions): LanguageMode
         let candidateError: unknown;
         // Try every stored key within the candidate (rotation on dead/quota'd keys) before
         // abandoning it for the next candidate.
-        for (const apiKey of c.apiKeys) {
+        dialedCandidates++;
+        for (let keyIndex = 0; keyIndex < c.apiKeys.length; keyIndex++) {
+          const apiKey = c.apiKeys[keyIndex];
+          // A key whose silent gate burned the whole chain budget must not exact the same from
+          // its sibling key — the next candidate is the failover, not key #2 (2026-12-13).
+          // Fast failures never get near the deadline, so ordinary key rotation is untouched.
+          if (keyIndex > 0 && Date.now() - startedAt > chainDeadlineMs()) break;
           try {
           const data = await provider.chatCompletion(apiKey, candidateSeesImages(c) ? messages : withoutToolImages(messages), c.modelId, {
             temperature: options.temperature,
             max_tokens: options.maxOutputTokens,
             tools,
             parallel_tool_calls: true,
-            reasoningEffort: providerOpts.effort,
+            reasoningEffort: effortForCandidate(c, providerOpts.effort),
             sessionId: providerOpts.sessionId,
             abortSignal: options.abortSignal,
             timeoutMs: connectTimeoutFor(c.platform),
@@ -1024,6 +1057,10 @@ function createPickerProvider(providerOpts: RouterProviderOptions): LanguageMode
         const refusals: FreeTierRefusals = { anonymous: false, keyed: false };
         const attempts: string[] = [];
         let startedAt = Date.now();
+        // Candidates actually dialled this step — the chain deadline may not refuse the first
+        // failover (see chainDeadlineMs): the silent-head gate and the deadline are both 60s
+        // by default, so without this the head's timeout exhausted the step unread.
+        let dialedCandidates = 0;
 
         // ── Delayed hedge (opt-in — see hedgeAfterSetting) ────────────────────────────────────
         // One standby per step at most. It is opened while a silent head is still racing, pulls
@@ -1078,7 +1115,7 @@ function createPickerProvider(providerOpts: RouterProviderOptions): LanguageMode
             max_tokens: options.maxOutputTokens,
             tools,
             parallel_tool_calls: true,
-            reasoningEffort: providerOpts.effort,
+            reasoningEffort: effortForCandidate(c, providerOpts.effort),
             sessionId: providerOpts.sessionId,
             abortSignal: options.abortSignal ? AbortSignal.any([options.abortSignal, ctl.signal]) : ctl.signal,
             timeoutMs: connectTimeoutFor(c.platform),
@@ -1159,6 +1196,7 @@ function createPickerProvider(providerOpts: RouterProviderOptions): LanguageMode
               if (!(await waitForCapacity(waited, options.abortSignal))) break;
               candidates.push(...preferFittingWindows(await resolveCandidates(providerOpts, sel), promptTokens));
               startedAt = Date.now();
+              dialedCandidates = 0;
               i--;
               continue;
             }
@@ -1167,7 +1205,7 @@ function createPickerProvider(providerOpts: RouterProviderOptions): LanguageMode
           const provider = resolveProvider(c.platform, c.modelId);
           if (!provider) continue;
           // A live standby for this candidate is already answering — the deadline does not refuse it.
-          if (Date.now() - startedAt > chainDeadlineMs() && standby?.c !== c) {
+          if (dialedCandidates >= 2 && Date.now() - startedAt > chainDeadlineMs() && standby?.c !== c) {
             attempts.push(`${c.platform}::${c.modelId} not started (chain deadline reached)`);
             break;
           }
@@ -1183,10 +1221,16 @@ function createPickerProvider(providerOpts: RouterProviderOptions): LanguageMode
           let firstChunkAt: number | undefined;
           // Every stored key gets a turn within the candidate before it is abandoned — a
           // dead or quota'd key must not cost the whole platform.
-          for (const apiKey of c.apiKeys) {
+          dialedCandidates++;
+          for (let keyIndex = 0; keyIndex < c.apiKeys.length; keyIndex++) {
+            const apiKey = c.apiKeys[keyIndex];
             // A candidate that lost a hedge race is done: skip its remaining keys so the loop lands
             // on the standby that beat it instead of retrying the loser.
             if (lostRace === c) break;
+            // A key whose silent gate burned the chain budget must not exact the same from its
+            // sibling key — the next candidate is the failover, not key #2 (2026-12-13). Fast
+            // failures (429) stay far under the deadline, so key rotation is untouched.
+            if (keyIndex > 0 && Date.now() - startedAt > chainDeadlineMs()) break;
           try {
             // Everything the reasoning channel carried — feeds the nudge decision and the
             // last-resort fold below.
@@ -1310,7 +1354,7 @@ function createPickerProvider(providerOpts: RouterProviderOptions): LanguageMode
                   max_tokens: options.maxOutputTokens,
                   tools,
                   parallel_tool_calls: true,
-                  reasoningEffort: providerOpts.effort,
+                  reasoningEffort: effortForCandidate(c, providerOpts.effort),
                   sessionId: providerOpts.sessionId,
                   abortSignal: ttftSignal,
                   timeoutMs: connectTimeoutFor(c.platform),

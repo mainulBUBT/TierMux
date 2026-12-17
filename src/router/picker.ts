@@ -95,7 +95,11 @@ export const TASK_ROUTING: Record<TaskKind, string[]> = {
   // Auto mode routes an attachment with zero setup. ovh::Qwen3.5-397B-A17B is vision-capable too
   // but speedRank 5, and the table head has no slow-row cap the way the tail does — it stays a
   // tail-only last resort (2026-09-04: a speed-5 row took ~5 minutes to answer).
-  vision: ['google::gemini-2.5-flash', 'opencode::muse-spark-1.3-contributor-free', 'kilo::stepfun/step-5-preview-free', 'kilo::dots-studio/dots-3-note-preview:free'],
+  // 2026-12-13: the three keyless rows went dead when kilo/opencode rotated their free
+  // catalogs (ids removed), which silently left keyless installs with NO vision candidate —
+  // the table is the whole safety net here. Replacements are current catalog rows: all
+  // vision+tools capable, rank 2, keyless. routerSticky/routingGates lock table↔catalog.
+  vision: ['google::gemini-2.5-flash', 'opencode::deepseek-v4.1-flash-free', 'kilo::nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free', 'kilo::nvidia/nemotron-3.5-super-vl:free'],
   longContext: ['google::gemini-2.5-flash', 'groq::openai/gpt-oss-120b', 'kilo::nvidia/nemotron-3-ultra-550b-a55b:free'],
   plan: ['groq::openai/gpt-oss-120b', 'kilo::nvidia/nemotron-3-ultra-550b-a55b:free', 'opencode::big-pickle'],
   // Latency IS the product here (inline completions, commit messages, titles), so this table is

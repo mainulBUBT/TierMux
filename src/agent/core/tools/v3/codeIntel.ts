@@ -2,7 +2,8 @@
 // tools. One call answers what a grep-then-read chain needs several round trips for. Nothing here
 // indexes anything: VS Code already runs the language servers, so this is zero new dependencies and
 // works for every language that has one. `outline` falls back to the regex extractor when no
-// server answers (a language without an extension, or a server still starting).
+// server answers (a language without an extension, or a server still starting); findSymbol /
+// references / definition fall back to one bounded ripgrep pass (cold LS indexes empty often).
 
 import * as vscode from 'vscode';
 import { tool } from 'ai';
@@ -11,6 +12,8 @@ import { resolveReadablePath } from '../resolvePath';
 import { capToolOutput } from '../capOutput';
 import { extract } from '../../../../context/symbolExtract';
 import { diagLog } from '../../../../util/diag';
+import { effectiveRootUri } from '../workspaceRoot';
+import { runRipgrep } from './search';
 
 const MAX_CHARS = 10_000;
 const MAX_OUTLINE_LINES = 300;
@@ -22,12 +25,42 @@ const liveExec: Exec = (command, ...args) => vscode.commands.executeCommand(comm
 
 type Log = (scope: string, msg: string) => void;
 
+/** A cold language server can keep a provider call waiting while it indexes (the "huge timing"
+ *  findout complaint, 2026-12-13) — unbounded, that one call costs more than the grep fallback
+ *  it eventually replaces. Bounded: past the timeout the call reads as EMPTY (undefined), so
+ *  each tool takes its existing fallback (regex outline / ripgrep hits) in the same round-trip.
+ *  A warm server answers in milliseconds; the underlying VS Code call is not cancellable and
+ *  simply lands whenever it lands. Genuine exec errors still throw to the tool's { error } path. */
+export const LS_TIMEOUT_MS = 2_500;
+const OUTLINE_TIMEOUT_MS = 1_500;
+
+async function callBounded<T>(exec: Exec, timeoutMs: number, log: Log, subject: string, command: string, ...args: unknown[]): Promise<T | undefined> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timedOut = new Promise<undefined>((resolve) => { timer = setTimeout(() => { log('codeIntel.timeout', `${command} · ${subject} — no answer in ${timeoutMs}ms, using fallback`); resolve(undefined); }, timeoutMs); });
+  try {
+    return await Promise.race([exec<T>(command, ...args), timedOut]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 /** A language server that answers nothing is not an answer. Tell the model AT ONCE to fall back —
  *  no wait, no retry (zero added latency) — and log it so how often it happens can be measured
  *  before any retry is even considered. */
 function noResult(log: Log, command: string, subject: string, what: string, fallback = 'grep or glob'): string {
   log('codeIntel.empty', `${command} · ${subject}`);
   return `No ${what}. The language server returned no result (it may still be indexing, or not cover this language) — use ${fallback} instead.`;
+}
+
+/** LS empty: one bounded ripgrep pass answers in THIS call, not a grep+read chain. '' = no hits. */
+async function grepFallback(log: Log, subject: string, pattern: string, flags: string[], capLines: number): Promise<string> {
+  try {
+    const { text } = await runRipgrep(['--no-heading', '--color', 'never', '--line-number', '-m', '200', ...flags, '--', pattern, '.'], effectiveRootUri().fsPath);
+    const lines = text.trim().split('\n').filter(Boolean).slice(0, capLines)
+      .map((l) => l.replace(/^([^:\n]+:\d+):\s*/, '$1  ').slice(0, 160));
+    if (lines.length) log('codeIntel.grepFallback', subject);
+    return lines.join('\n');
+  } catch { return ''; }
 }
 
 // vscode.SymbolKind numbering (0-based) — a local table so the tools do not depend on the enum
@@ -71,7 +104,7 @@ async function readText(uri: vscode.Uri): Promise<string | undefined> {
   try { return new TextDecoder().decode(await vscode.workspace.fs.readFile(uri)); } catch { return undefined; }
 }
 
-export function createOutlineTool(exec: Exec = liveExec, log: Log = diagLog) {
+export function createOutlineTool(exec: Exec = liveExec, log: Log = diagLog, timeoutMs: number = OUTLINE_TIMEOUT_MS) {
   return tool({
     description:
       'List the symbols (classes, functions, methods, …) declared in ONE file with their line ranges, '
@@ -84,7 +117,7 @@ export function createOutlineTool(exec: Exec = liveExec, log: Log = diagLog) {
         const uri = resolveReadablePath(path);
         const text = await readText(uri);
         if (text === undefined) return { error: `File not found: ${path}` };
-        const symbols = (await exec<DocSymbolLike[]>('vscode.executeDocumentSymbolProvider', uri)) ?? [];
+        const symbols = (await callBounded<DocSymbolLike[]>(exec, timeoutMs, log, path, 'vscode.executeDocumentSymbolProvider', uri)) ?? [];
         if (symbols.length) return capToolOutput(`<outline path="${path}" lines="${text.split('\n').length}">\n${formatOutline(symbols).join('\n')}\n</outline>`, MAX_CHARS, 'Read a narrower part of the file.');
         log('codeIntel.empty', `executeDocumentSymbolProvider · ${path}`);
         const fallback = extract(path, text).symbols;
@@ -97,7 +130,7 @@ export function createOutlineTool(exec: Exec = liveExec, log: Log = diagLog) {
   });
 }
 
-export function createFindSymbolTool(exec: Exec = liveExec, log: Log = diagLog) {
+export function createFindSymbolTool(exec: Exec = liveExec, log: Log = diagLog, timeoutMs: number = LS_TIMEOUT_MS) {
   return tool({
     description:
       'Find where a class / function / method / type is DECLARED anywhere in the workspace, by (partial) name, '
@@ -106,13 +139,14 @@ export function createFindSymbolTool(exec: Exec = liveExec, log: Log = diagLog) 
     inputSchema: z.object({ query: z.string().min(1).describe('Symbol name or a fragment of it.') }),
     execute: async ({ query }): Promise<string | { error: string }> => {
       try {
-        const found = (await exec<Array<DocSymbolLike & { containerName?: string; location: { uri: vscode.Uri; range: { start: { line: number } } } }>>(
-          'vscode.executeWorkspaceSymbolProvider', query.trim())) ?? [];
+        const found = (await callBounded<Array<DocSymbolLike & { containerName?: string; location: { uri: vscode.Uri; range: { start: { line: number } } } }>>(exec, timeoutMs, log, query, 'vscode.executeWorkspaceSymbolProvider', query.trim())) ?? [];
         const lines = found
           .filter((s) => !/(^|\/)node_modules\//.test(rel(s.location.uri)))
           .slice(0, MAX_FIND)
           .map((s) => `${kindName(s.kind)} ${s.name}${s.containerName ? ` (in ${s.containerName})` : ''} — ${rel(s.location.uri)}:${s.location.range.start.line + 1}`);
-        return lines.length ? lines.join('\n') : noResult(log, 'executeWorkspaceSymbolProvider', query, `symbol matching "${query}"`);
+        if (lines.length) return lines.join('\n');
+        const hits = await grepFallback(log, query, query.trim(), ['-F'], MAX_FIND);
+        return hits ? `No symbol from the language server; grep fallback hits for "${query}":\n${hits}` : noResult(log, 'executeWorkspaceSymbolProvider', query, `symbol matching "${query}"`);
       } catch (e) {
         return { error: e instanceof Error ? e.message : String(e) };
       }
@@ -135,18 +169,20 @@ export function locateSymbol(text: string, symbol: string, line?: number): { lin
 interface LocLike { uri?: vscode.Uri; range?: { start: { line: number } }; targetUri?: vscode.Uri; targetRange?: { start: { line: number } } }
 
 async function formatLocations(locs: LocLike[], cap: number): Promise<string[]> {
-  const cache = new Map<string, string[] | undefined>();
-  const out: string[] = [];
-  for (const l of locs.slice(0, cap)) {
+  // Reads run in parallel (order preserved): the serial version paid one file read per location
+  // in sequence — 40 references was 40 round-trips before the model could act.
+  const cache = new Map<string, Promise<string[] | undefined>>();
+  const lines = await Promise.all(locs.slice(0, cap).map(async (l): Promise<string | undefined> => {
     const uri = l.targetUri ?? l.uri;
     const start = (l.targetRange ?? l.range)?.start.line;
-    if (!uri || start === undefined) continue;
+    if (!uri || start === undefined) return undefined;
     const key = uri.toString();
-    if (!cache.has(key)) cache.set(key, (await readText(uri))?.split('\n'));
-    const snippet = cache.get(key)?.[start]?.trim().slice(0, 140) ?? '';
-    out.push(`${rel(uri)}:${start + 1}  ${snippet}`);
-  }
-  return out;
+    let pending = cache.get(key);
+    if (!pending) { pending = readText(uri).then((t) => t?.split('\n')); cache.set(key, pending); }
+    const snippet = (await pending)?.[start]?.trim().slice(0, 140) ?? '';
+    return `${rel(uri)}:${start + 1}  ${snippet}`;
+  }));
+  return lines.filter((l): l is string => l !== undefined);
 }
 
 const positionSchema = {
@@ -171,7 +207,7 @@ async function withPosition(
   }
 }
 
-export function createReferencesTool(exec: Exec = liveExec, log: Log = diagLog) {
+export function createReferencesTool(exec: Exec = liveExec, log: Log = diagLog, timeoutMs: number = LS_TIMEOUT_MS) {
   return tool({
     description:
       'List every place a symbol is USED (call sites, imports, type uses) across the workspace, from the '
@@ -187,9 +223,9 @@ export function createReferencesTool(exec: Exec = liveExec, log: Log = diagLog) 
     execute: (args) => withPosition(args, async (uri, pos) => {
       const kind = args.kind ?? 'references';
       if (kind === 'incomingCalls' || kind === 'outgoingCalls') {
-        const items = (await exec<CallItem[]>('vscode.prepareCallHierarchy', uri, pos)) ?? [];
+        const items = (await callBounded<CallItem[]>(exec, timeoutMs, log, args.symbol, 'vscode.prepareCallHierarchy', uri, pos)) ?? [];
         const cmd = kind === 'incomingCalls' ? 'vscode.provideIncomingCalls' : 'vscode.provideOutgoingCalls';
-        const calls = items.length ? ((await exec<Array<{ from?: CallItem; to?: CallItem }>>(cmd, items[0])) ?? []) : [];
+        const calls = items.length ? ((await callBounded<Array<{ from?: CallItem; to?: CallItem }>>(exec, timeoutMs, log, args.symbol, cmd, items[0])) ?? []) : [];
         const lines = calls
           .map((c) => c.from ?? c.to)
           .filter((i): i is CallItem => !!i)
@@ -199,8 +235,14 @@ export function createReferencesTool(exec: Exec = liveExec, log: Log = diagLog) 
         return capToolOutput(`${kind === 'incomingCalls' ? 'Callers of' : 'Calls made by'} "${args.symbol}":\n${lines.join('\n')}`, MAX_CHARS, 'Ask for a narrower symbol.');
       }
       const command = kind === 'implementations' ? 'vscode.executeImplementationProvider' : 'vscode.executeReferenceProvider';
-      const locs = (await exec<LocLike[]>(command, uri, pos)) ?? [];
-      if (!locs.length) return noResult(log, command.replace('vscode.', ''), args.symbol, `${kind} found for "${args.symbol}"`);
+      const locs = (await callBounded<LocLike[]>(exec, timeoutMs, log, args.symbol, command, uri, pos)) ?? [];
+      if (!locs.length) {
+        if (kind === 'references') {
+          const hits = await grepFallback(log, args.symbol, args.symbol, ['-F', '-w'], MAX_REFS);
+          if (hits) return capToolOutput(`No references from the language server; grep fallback hits for "${args.symbol}":\n${hits}`, MAX_CHARS, 'Ask for a narrower symbol.');
+        }
+        return noResult(log, command.replace('vscode.', ''), args.symbol, `${kind} found for "${args.symbol}"`);
+      }
       const lines = await formatLocations(locs, MAX_REFS);
       return capToolOutput(`${locs.length} ${kind === 'implementations' ? 'implementation(s) of' : 'reference(s) to'} "${args.symbol}":\n${lines.join('\n')}${locs.length > MAX_REFS ? `\n…[showing ${MAX_REFS} of ${locs.length}]` : ''}`, MAX_CHARS, 'Ask for a narrower symbol.');
     }),
@@ -209,15 +251,19 @@ export function createReferencesTool(exec: Exec = liveExec, log: Log = diagLog) 
 
 interface CallItem { name: string; kind: number; uri: vscode.Uri; range: { start: { line: number } } }
 
-export function createDefinitionTool(exec: Exec = liveExec, log: Log = diagLog) {
+export function createDefinitionTool(exec: Exec = liveExec, log: Log = diagLog, timeoutMs: number = LS_TIMEOUT_MS) {
   return tool({
     description:
       'Jump to where a symbol used in a file is DEFINED (follows imports and re-exports), from the language '
       + 'servers. Returns `path:line  <declaration>`; then readFile that range.',
     inputSchema: z.object(positionSchema),
     execute: (args) => withPosition(args, async (uri, pos) => {
-      const locs = (await exec<LocLike[]>('vscode.executeDefinitionProvider', uri, pos)) ?? [];
-      if (!locs.length) return noResult(log, 'executeDefinitionProvider', args.symbol, `definition found for "${args.symbol}"`, 'findSymbol or grep');
+      const locs = (await callBounded<LocLike[]>(exec, timeoutMs, log, args.symbol, 'vscode.executeDefinitionProvider', uri, pos)) ?? [];
+      if (!locs.length) {
+        const hits = await grepFallback(log, args.symbol, args.symbol, ['-F', '-w'], 10);
+        if (hits) return `No definition from the language server; grep fallback hits for "${args.symbol}":\n${hits}`;
+        return noResult(log, 'executeDefinitionProvider', args.symbol, `definition found for "${args.symbol}"`, 'findSymbol or grep');
+      }
       return (await formatLocations(locs, 10)).join('\n');
     }),
   });
@@ -230,7 +276,7 @@ function hoverText(c: unknown): string {
   return typeof v === 'string' ? v : '';
 }
 
-export function createHoverTool(exec: Exec = liveExec, log: Log = diagLog) {
+export function createHoverTool(exec: Exec = liveExec, log: Log = diagLog, timeoutMs: number = LS_TIMEOUT_MS) {
   return tool({
     description:
       'Show the type signature and documentation the language server has for a symbol used in a file (what an '
@@ -238,7 +284,7 @@ export function createHoverTool(exec: Exec = liveExec, log: Log = diagLog) {
       + 'If the server returns nothing, read the declaration instead.',
     inputSchema: z.object(positionSchema),
     execute: (args) => withPosition(args, async (uri, pos) => {
-      const hovers = (await exec<Array<{ contents?: unknown[] }>>('vscode.executeHoverProvider', uri, pos)) ?? [];
+      const hovers = (await callBounded<Array<{ contents?: unknown[] }>>(exec, timeoutMs, log, args.symbol, 'vscode.executeHoverProvider', uri, pos)) ?? [];
       const text = hovers.flatMap((h) => h.contents ?? []).map(hoverText).filter(Boolean).join('\n---\n').trim();
       if (!text) return noResult(log, 'executeHoverProvider', args.symbol, `type information for "${args.symbol}"`, 'definition + readFile');
       return capToolOutput(text, 3_000, 'Use definition + readFile for the full declaration.');

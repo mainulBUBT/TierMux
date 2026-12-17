@@ -542,6 +542,17 @@ console.log('\n— the head gate holds through the tail too: a blocked candidate
     sel.model === 'kilo::only-option', sel.model);
 }
 
+{
+  // TASK_ROUTING is the fallback net when the catalog has no eligible model for a kind —
+  // a row whose id left the catalog (gateway rotated its free list) silently empties the
+  // net for keyless installs. 2026-12-13: three vision rows went dead exactly this way.
+  const live = new Set((JSON.parse(readFileSync('media/catalog.json', 'utf8')).models as Array<{ platform: string; modelId: string }>)
+    .map((r) => `${r.platform}::${r.modelId}`));
+  const missing = Object.entries(TASK_ROUTING).flatMap(([kind, ids]) =>
+    ids.filter((id) => !live.has(id)).map((id) => `${kind}:${id}`));
+  ok('every TASK_ROUTING fallback id exists in the live catalog (no dead rows)', missing.length === 0, missing.join(', '));
+}
+
 console.log(bad === 0 ? '\nAll routing gates hold.' : `\n${bad} FAILED`);
   process.exit(bad === 0 ? 0 : 1);
 }

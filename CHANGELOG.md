@@ -5,6 +5,17 @@ All notable changes to TierMux are documented here. The format is loosely
 
 ## [Unreleased]
 
+### Fixed — a failed fetch names its cause (2026-12-13)
+
+- **"fetch failed" now says why.** Undici hides the reason (ENOTFOUND, ECONNREFUSED,
+  UND_ERR_SOCKET…) in `error.cause`, and TierMux surfaced only the bare message — live repro:
+  a custom endpoint in Devin died twice in agent mode with a bare "fetch failed" while the
+  identical request succeeded from Node and from a fresh Devin extension host (connect/DNS-class
+  failure inside that long-running host; the cause was the only diagnostic and it was dropped).
+  `enrichFetchError` folds the first coded cause into the message (`fetch failed (connect
+  ECONNREFUSED 127.0.0.1:18769)`) at the provider fetch and the SSE reader; classification,
+  retry and failover behaviour are unchanged. Pinned by `test:e2e:custom-endpoint`.
+
 ### Fixed — free-lane turns no longer hoard context (2026-12-03)
 
 - **Free/keyless models get a 128k working-set cap.** `resolveExecutionProfile` now

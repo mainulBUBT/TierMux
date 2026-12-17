@@ -134,6 +134,14 @@ async function main() {
   const g = await runWithWorkspaceRoot(root, async () => { const r = await glob.execute({ pattern: 'src/**/*.ts' }, {}); return typeof r === 'string' ? r : `ERROR: ${r.error}`; });
   ok('glob lists the matching files', paths(g).join() === 'src/a.ts,src/b.ts,src/c.ts', g);
 
+  console.log('\n— fixedString matches literal code fragments, regex chars and all —');
+  fs.writeFileSync(path.join(root, 'src', 'lit.ts'), 'const v = arr[0].value;\nconst w = arr0Xvalue;\nconst u = a+b;\nconst t = aaab;\n');
+  const lit = await run({ pattern: 'arr[0].value', fixedString: true });
+  ok('fixedString finds the literal line', /lit\.ts:1:.*arr\[0\]\.value/.test(lit), lit.replace(/\n/g, ' | '));
+  ok('…and not the regex-shaped neighbour', !/arr0Xvalue/.test(lit), lit.replace(/\n/g, ' | '));
+  const rx = await run({ pattern: 'a+b' });
+  ok('without fixedString the same pattern is a regex (matches aaab, not a+b)', /lit\.ts:4:/.test(rx) && !/a\+b;/.test(rx), rx.replace(/\n/g, ' | '));
+
   console.log(`\n${bad === 0 ? 'ALL PASS' : `${bad} FAILED`}`);
 }
 

@@ -39,12 +39,13 @@ async function main() {
     const p = createRouterProvider({ taskKind: 'chat' });
     await p.doGenerate({
       prompt: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }],
-      tools: [{ type: 'function', name: 'readFile', description: 'Read a file.', inputSchema: { type: 'object' }, inputExamples: [{ input: { path: 'src/a.ts' } }] }],
+      tools: [{ type: 'function', name: 'readFile', description: 'Read a file.', inputSchema: { type: 'object' }, inputExamples: [{ input: { path: 'src/a.ts' } }, { input: { path: 'src/b.ts', offset: 10 } }, { input: { path: 'src/c.ts', limit: 5 } }] }],
     } as never);
     globalThis.fetch = realFetch;
     const desc = (JSON.parse(captured.body ?? '{}') as { tools?: Array<{ function: { description: string } }> }).tools?.[0]?.function.description ?? '';
     ok('5. description keeps its text', desc.startsWith('Read a file.'));
     ok('6. …and carries the example as JSON', desc.includes('Input examples:') && desc.includes('{"path":"src/a.ts"}'), desc);
+    ok('6b. the fold caps at 2 examples — the third never rides the wire (free-lane prefill diet)', desc.includes('"src/b.ts"') && !desc.includes('src/c.ts'), desc);
   }
 
   console.log('— reasoning models get no temperature; others do —');
