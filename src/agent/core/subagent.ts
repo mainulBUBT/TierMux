@@ -29,7 +29,7 @@ export interface SubagentOpts {
   abortSignal?: AbortSignal;
   /** Registry name of the agent to run (see agents.ts); defaults to `explore`. */
   agent?: string;
-  /** Max sub-agent steps — default 8, capped at 30. */
+  /** Max sub-agent steps — default 30, capped at 30. */
   maxSteps?: number;
   /** Test seam: inject a model directly instead of routing through the live picker. */
   model?: LanguageModelV4;
@@ -92,10 +92,11 @@ export function resolveAgent(name?: string): AgentDef {
 
 export async function runSubagent(opts: SubagentOpts): Promise<SubagentResult> {
   const def = resolveAgent(opts.agent);
-  // Cap 30 (was 15, 2026-11-11): a real investigation of an unfamiliar codebase routinely
-  // needed more than 15 read/grep steps; the budget the parent pays for is the subagent's
-  // isolated context, not its step count — and only the synthesized summary comes back.
-  const maxSteps = Math.min(Math.max(1, opts.maxSteps ?? def.maxSteps ?? 8), 30);
+  // Default and hard cap 30: the cap was raised from 15 on 2026-11-11, but explore/review never
+  // set maxSteps, so the runner's fallback still gave them 8 — seven working steps before the
+  // tool-less final report. The owner asked for the room other coding agents have (2026-12-21).
+  // What the parent pays for is the subagent's isolated context, not its step count.
+  const maxSteps = Math.min(Math.max(1, opts.maxSteps ?? def.maxSteps ?? 30), 30);
   diagLog('subagent.start', `agent=${def.name} task="${opts.task.slice(0, 80)}" maxSteps=${maxSteps}`);
 
   const tools = subagentTools(opts, def.tools);

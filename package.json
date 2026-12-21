@@ -386,7 +386,7 @@
         "tiermux.agent.maxStepsPerTurn": {
           "type": "number",
           "default": 200,
-          "description": "Cap on tool-loop steps in a SINGLE agent turn. The default 200 is a runaway backstop, not a working limit — real turns end long before it, bounded by the progress guards (repeat/stuck detection, auto-compact, Stop). A hit pauses the turn as resumable and Continue picks it up. Set a lower number for quota-constrained unattended runs (plan mode's reading budget scales with it), or 0 for no cap at all."
+          "description": "Cap on tool-loop steps in a SINGLE agent turn. The default 200 is a runaway backstop, not a working limit — real turns end long before it, bounded by the progress guards (repeat/stuck detection, auto-compact, Stop). A hit pauses the turn as resumable and Continue picks it up. Set a lower number for quota-constrained unattended runs, or 0 for no cap at all."
         },
         "tiermux.agent.connectTimeoutMs": {
           "type": "number",

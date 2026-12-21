@@ -16,7 +16,6 @@ import type { ChatMessage, ChatCompletionChunk, ChatToolChoice, ChatToolDefiniti
 import { platformFlattensContent, resolveProvider } from '../../providers';
 import { ProviderHttpError } from '../../providers/base';
 import { selectModel, setModelSources, soonestRecoveryMs, getApiKeysFor, recordOutcome, recordRequest, recordLatency, noteModelFailure, noteQuotaHeaders, noteRetryAfter, isModelUnavailable, isFreeTierRefusal, noteFreeTierExhausted, rationaleForServed, isInCooldown, findCatalogModel, type ModelSources, type SelectionRationale } from '../../router/picker';
-import { isFreeLane } from '../executionProfile';
 import { estimateMessagesTokens, estimateTokens } from '../budget';
 import { ThinkStripper, stripThinkTags, reasoningFromDelta } from '../../util/thinkTags';
 import { adoptInlineToolCalls, foldNamelessToolCalls, sanitizeToolName } from '../toolArgs';
@@ -750,16 +749,11 @@ const STICKY_SLOW_FIRST_BYTE_MS = 20_000;
  *  are per-turn, so this map is the only thing that carries the choice across the boundary. */
 const sessionSticky = new Map<string, { platform: Platform; modelId: string; displaced?: Array<{ platform: Platform; modelId: string }> }>();
 
-/** Reasoning effort for one candidate. An explicit user choice always wins. Unset: free
- *  reasoning lanes (keyless kilo/opencode open-weight models) default to 'low' (2026-12-13
- *  free-model optimization) — a medium/high thinking budget on a free reasoning model is
- *  seconds-to-minutes of thought before the first tool call, and most agentic steps are
- *  pattern-matching, not deliberation. Everything else keeps the historical 'medium', so
- *  keyed/paid lanes see no behavior change. */
-function effortForCandidate(c: Candidate, explicit?: ReasoningEffort): ReasoningEffort {
-  if (explicit) return explicit;
-  const meta = findCatalogModel(c.platform, c.modelId);
-  return meta?.supportsReasoning && isFreeLane(meta) ? 'low' : 'medium';
+/** Reasoning effort for one candidate. An explicit user choice always wins. Unset defaults to
+ *  'medium' on every lane: the 2026-12-13 free-lane 'low' default weakened reasoning and coding,
+ *  and quality now outranks the extra latency (owner request 2026-12-21). */
+function effortForCandidate(_c: Candidate, explicit?: ReasoningEffort): ReasoningEffort {
+  return explicit ?? 'medium';
 }
 const SESSION_STICKY_MAX = 64;
 

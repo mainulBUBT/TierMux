@@ -53,11 +53,11 @@ const MODE_TAIL: Record<Mode, string> = {
     EDITING,
     '',
     'You are in AGENT mode: the user expects the work DONE, not described.',
-    'To change a file you MUST call editFile / writeFile / runCommand — code printed in chat changes nothing. Carry the task through: if a change touches other files (imports, call sites, routes, configs), update ALL of them in the same turn — a half-applied refactor is a broken codebase.',
+    'To change a file, call editFile / writeFile / runCommand — code in chat changes nothing. Carry the task through: update every affected file (imports, call sites, routes, configs). For a non-trivial edit, think through design and call sites; write complete code (no stubs/TODOs), handle edge cases, verify APIs, and keep the diff scoped.',
     'When the environment names a verify command, the host runs it after your edits and hands you any failure — running it yourself only repeats that work, so do it only when the user asks; without one, verify the change the way the project verifies itself. Never end a turn on "shall I proceed?" — proceed. Answer in prose without tools only when the user asked a question or a proposal; never end with unapplied code blocks.',
     // browserVerify guardrails — same pattern as other tool guardrail lines: when to call it,
     // then the negative so a weak model does not fire a browser at backend-only edits.
-    'After a change to UI-rendering code (component, template, style, client script) and a dev server is or can be running, verify the page with browserVerify BEFORE reporting done — its console/HTTP/nav verdicts are evidence, and its errors are your next fix. Start the server with runCommand {"background":true} and keep working; browserVerify reads it while it runs. Do NOT browser-verify backend-only or non-visual changes, and do not report a UI change as verified from code reading alone.',
+    'After a change to UI-rendering code (component, template, style, client script) and a dev server is or can be running, verify the page with browserVerify BEFORE reporting done — its console/HTTP/nav verdicts are evidence and its errors are your next fix. Start the server with runCommand {"background":true}; browserVerify reads it. Do NOT browser-verify backend-only or non-visual changes; never call a UI change verified from code reading alone.',
     DELEGATE_LINE,
   ].join('\n'),
   // The plan→execution boundary is the exitPlanMode TOOL CALL, so there is no step template

@@ -58,14 +58,15 @@ detector, stop and re-read this file.
    output, tool calls, tool results. Proven by `simpleTurn.e2e.ts` Test D (a secret that exists
    ONLY in the failed model's tool result must appear in the replacement's request).
 3. **Exactly ONE continuation.** Initial execution → one continuation → stop. No ladder, no
-   behavioral retries, no answer-quality retries. Three wire-level triggers can ask for that
-   pass — provider failure, the agent-mode act/report gap, and a `finish_reason: length` cut
-   (plus a fourth, added 2026-09-21 with the owner's approval: ask mode's stuck wrap-up, see the
-   additions section) — but a turn gets AT MOST ONE, whichever fires first (`continued` in `engine.ts`; note that
-   `onEnd` overwrites `outcome.finishReason` with the CONTINUATION's reason, so the triggers
-   do not exclude each other on their own). A continuation that is itself length-cut ships
-   truncated with finish `length`, which is what the UI's Continue affordance is for.
-   `lengthContinue.e2e.ts` locks the no-chaining case.
+   behavioral retries, no answer-quality retries. Wire-level triggers can ask for that pass —
+   provider failure, the Agent/Ask act/report gap, a Plan gap (a non-question plan turn that did
+   not call `exitPlanMode`), a `finish_reason: length` cut, and a mode's stuck wrap-up
+   (Ask, added 2026-09-21; Plan/Agent,
+   added 2026-09-29) — but a turn gets AT MOST ONE, whichever fires first (`continued` in
+   `engine.ts`; note that `onEnd` overwrites `outcome.finishReason` with the CONTINUATION's
+   reason, so the triggers do not exclude each other on their own). A continuation that is
+   itself length-cut ships truncated with finish `length`, which is what the UI's Continue
+   affordance is for. `lengthContinue.e2e.ts` locks the no-chaining case.
 4. **An abort is not a failure.** `isAbortError` + aborted signal ⇒ clean stop; it must never
    trigger the mechanical continuation (Test B).
 5. **`askQuestions` is a legitimate terminal state.** The questions ARE the response; the turn
@@ -223,7 +224,8 @@ add ONE targeted guard citing it. The tower is gone; keep it gone.
 - **Step cap restored as a runaway backstop: default 200** (`DEFAULT_MAX_STEPS`). The 2026-11-11
   "no cap" default removed the only bound on a fail/succeed/fail alternation, which
   `notMakingProgress` cannot see (any success clears its table). Invariant 7 applies to a hit;
-  `maxStepsPerTurn: 0` still removes the cap. Plan's reading budget scales only with a USER-set cap.
+  `maxStepsPerTurn: 0` still removes the cap. Plan's separate reading budget was removed 2026-12-21
+  (see below).
 - **Focus pulse deleted** — it was a periodic in-loop reminder with no live repro, i.e. the deleted
   "repeat reminders" family.
 - Tool-level only (no loop change): head+tail command output, schema coercion in repair's no-model
@@ -286,8 +288,8 @@ by `ageToolOutputs` / tier-2 prune / condense. Fixes, none of which judge answer
   chars) so big file content is stubbed at step time rather than triggering a summary. Pinned by
   `test:e2e:tool-output-aging` (9) and `test:e2e:condense-split`.
   When the repeat guard still stops an ask turn with no answer it gets ONE tool-less continuation
-  (`STUCK_WRAPUP`), and the last budgeted step of an ask turn is tool-less (`BUDGET_WRAPUP`). The
-  turn still reports `stopReason: 'stuck'`/paused, so Continue stays. Plan gets the same single
+  (`STUCK_WRAPUP`). The turn still reports `stopReason: 'stuck'`/paused, so Continue stays. Plan gets
+  the same single
   continuation since 2026-09-29, forced onto `PLAN_CLOSERS` (`STUCK_PLAN_WRAPUP`): a mock probe showed
   a stuck plan turn ending with no plan, no text and no continuation, because the plan-gap nudge is
   gated on finish `'stop'` and a guard stop finishes `'tool-calls'`. Agent gets it too (2026-09-29,
@@ -332,3 +334,40 @@ changed, all in the host (`session/autoContinue.ts` + `chatViewProvider.wantsAut
 `test:e2e:auto-continue` pins every case, including "round 40 still continues" and "two stalled
 rounds hand the turn back". `scripts/agentBench.ts` keeps the same ledger so the bench measures
 what the host does.
+
+## 2026-12-21 — natural loops, quality defaults, mode continuity
+
+- **Per-mode reading budgets removed.** Ask and Plan had wrapped after a fixed 15 reading steps,
+  which cut off legitimate investigation and added synthetic wrap-up turns; the user asked for
+  the natural loop other coding agents use. Removed `READING_STEP_BUDGET`, `readingBudgetFor`,
+  `BUDGET_WRAPUP` and `PLAN_BUDGET_WRAPUP`. All three modes now run to the shared 200-step
+  runaway backstop and pause there (resumable in Ask/Plan too), with `maxStepsPerTurn` as the
+  only step control. The repeat/stuck guard and its one continuation remain; Plan's stuck
+  continuation still forces `PLAN_CLOSERS` so a guard-stopped plan cannot vanish. Pinned by
+  `test:e2e:read-loop` (16 reads succeed in Ask/Plan; an explicit 4-step cap pauses all modes).
+- **Unset reasoning defaults to medium on every lane.** Free reasoning lanes had been set to
+  `low` on 2026-12-13 for latency; the user prioritized reasoning, thinking and coding quality.
+  Explicit user choices still win. Pinned by `test:e2e:router-sticky` (51/52).
+- **Agent prompt states the quality bar.** For a non-trivial edit the model thinks through the
+  design and affected call sites, writes complete code (no stubs/TODOs), handles edge cases,
+  verifies APIs in the repo and keeps the diff scoped. No new controller or judge was added.
+- **Ask's silent close gets ONE mechanical continuation.** This applies the existing Agent
+  act/report-gap trigger to Ask: no tools + empty text (`actGap`) or tools + empty text
+  (`reportGap`) on a `stop` gets one tool-less pass asking for the answer. Non-empty Ask prose is
+  never nudged (the earlier close-loop contract). The continuation is still bounded by the single
+  `continued` flag; plans keep their no-nudge-for-questions behavior.
+- **Sub-agents now use their 30-step cap by default.** Explore and review set no `maxSteps`, so the
+  runner fallback gave them 8 — seven working steps before the tool-less report step — while the
+  changelog and the hard cap both said 30. The fallback matches the cap; audit keeps its explicit
+  6. A sub-agent's isolated context, not its step count, is the cost the parent pays. Pinned by
+  `test:e2e:delegate-task` (4g).
+- **Mode continuity outside the loop.** `lastMode` and `resumeMode` are now persisted with the
+  session, so a mode switch after a reload still tags the transcript and a paused Ask/Plan turn
+  cannot resume with Agent tools. Continue always reflects the mode it actually runs in (the old
+  Agent-only `setMode` guard left Ask showing while Agent ran). Approving a plan records Agent as
+  the last mode. Editor commands now post their mode to the composer, Explain uses Ask (it used
+  Plan only because Ask did not exist), and editor actions no longer force reasoning `off`.
+  In the webview, an explicit reasoning choice survives mode switches; only an automatic/unset
+  choice resets to `routerProvider.effortForCandidate()`'s medium default. Likewise, the
+  automatic `Off` forced by a non-reasoning pinned model clears when the user picks a model that
+  can reason — it was never a user choice. A clicked `Off` still wins.

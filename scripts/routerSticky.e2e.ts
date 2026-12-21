@@ -637,7 +637,7 @@ async function main() {
       JSON.stringify({ dialed: t2.dialed, text: t2.text }));
   }
 
-  console.log('— reasoning effort: free lanes default low when the user never chose; explicit always wins —');
+  console.log('— reasoning effort: unset defaults to medium on every lane; explicit always wins —');
   {
     const FREE = 'test/free-reasoner:free';
     const wireEffort = (body: string): string => {
@@ -653,9 +653,9 @@ async function main() {
     };
     const script = (c: unknown) => { (c as { enqueue: (b: Uint8Array) => void }).enqueue(new TextEncoder().encode(`data: ${JSON.stringify({ choices: [{ delta: { content: 'ok' } }] })}\n\ndata: [DONE]\n\n`)); };
     const r1 = await streamOnce([entry('kilo', FREE, 0)], { [FREE]: script }, {}, { sources: freeSources('kilo', FREE) });
-    ok('51. an unset effort on a free reasoning lane sends low, not the historical medium', wireEffort(r1.bodies[0] ?? '') === 'low', wireEffort(r1.bodies[0] ?? ''));
+    ok('51. an unset effort on a free reasoning lane sends medium, not the old low default', wireEffort(r1.bodies[0] ?? '') === 'medium', wireEffort(r1.bodies[0] ?? ''));
     const r2 = await streamOnce([entry('kilo', FREE, 0)], { [FREE]: script }, {}, { sources: freeSources('kilo', FREE), effort: 'high' });
-    ok('52. an explicit user effort wins over the free-lane default', wireEffort(r2.bodies[0] ?? '') === 'high', wireEffort(r2.bodies[0] ?? ''));
+    ok('52. an explicit user effort wins over the lane default', wireEffort(r2.bodies[0] ?? '') === 'high', wireEffort(r2.bodies[0] ?? ''));
     const PAID = 'test/paid-reasoner';
     const paidSources = (() => {
       const s = makeSources([entry('groq', PAID, 0)]) as unknown as { catalog: { find: (p: string, m: string) => unknown } };

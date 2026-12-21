@@ -78,8 +78,8 @@ export interface AgentOpts {
   messages: ChatMessage[];
   mode: AgentMode;
   /** Reasoning effort the USER picked for this session; undefined = never chosen. The router
-   *  resolves undefined per candidate (free reasoning lanes default low — see
-   *  routerProvider.effortForCandidate), so no caller may paper over it with a literal here. */
+   *  resolves undefined to 'medium' for every lane (routerProvider.effortForCandidate), so no
+   *  caller may paper over it with a literal here. */
   effort?: ReasoningEffort;
   abortSignal?: AbortSignal;
   pinnedModel?: string;

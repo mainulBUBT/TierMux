@@ -55,6 +55,20 @@ export function dedupeReads(tools: ToolSet, onRepeat: (signature: string, count:
       out[name] = {
         ...t,
         execute: async (input: unknown, o: unknown) => {
+          const isReadOnlyCmd = name === 'runCommand' && !clearsCacheOnRun(name, input);
+          if (isReadOnlyCmd) {
+            const sig = `${name}:${JSON.stringify(input ?? null)}`;
+            const prior = seen.get(sig);
+            if (prior) {
+              prior.count++;
+              onRepeat(sig, prior.count);
+              const note = `[Identical ${name} call #${prior.count} this turn — served from this turn's cache, not re-run.]`;
+              return typeof prior.result === 'string' ? `${note}\n${prior.result}` : prior.result;
+            }
+            const result = await exec(input, o);
+            seen.set(sig, { result, count: 1 });
+            return result;
+          }
           try { return await exec(input, o); } finally {
             if (clearsCacheOnRun(name, input)) { seen.clear(); persistent?.clear(); }
           }

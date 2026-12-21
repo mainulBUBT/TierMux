@@ -109,7 +109,9 @@ export const TASK_ROUTING: Record<TaskKind, string[]> = {
   // alias — kilo picks the model, so its latency is unknowable; it stays out on purpose.
   // 2026-11-11: inclusionai/ling-3.1-flash and stepfun/step-5-preview-free left Kilo's catalog —
   // ernie-5.5-flash-preview:free is the current speedRank-2 keyless head.
-  trivial: ['cerebras::gemma-4-31b', 'kilo::baidu/ernie-5.5-flash-preview:free', 'groq::openai/gpt-oss-20b', 'kilo::nvidia/nemotron-3-ultra-550b-a55b:free'],
+  // 2026-12-21: baidu/ernie-5.5-flash-preview:free left Kilo's catalog — opencode::deepseek-v4.1-flash-free
+  // is a live speedRank-2, tool-capable, keyless row.
+  trivial: ['cerebras::gemma-4-31b', 'opencode::deepseek-v4.1-flash-free', 'groq::openai/gpt-oss-20b', 'kilo::nvidia/nemotron-3-ultra-550b-a55b:free'],
   chat: ['groq::openai/gpt-oss-120b', 'kilo::nvidia/nemotron-3-ultra-550b-a55b:free', 'opencode::big-pickle', 'kilo::nvidia/nemotron-3.5-lightning:free'],
   agent: ['groq::openai/gpt-oss-120b', 'cerebras::gpt-oss-120b', 'kilo::nvidia/nemotron-3-ultra-550b-a55b:free', 'opencode::big-pickle', 'opencode::nemotron-3.5-lightning-free'],
 };

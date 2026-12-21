@@ -219,7 +219,10 @@ import { handleToolStatus } from './handlers/toolStatus';
   const input = $('#input');
   const chipsEl = $('#chips');
   let currentModel = 'auto';
-  let currentReasoning = 'off';
+  let currentReasoning: string | undefined = undefined;
+  /** True once the user picked an effort in the model picker. Mode changes may drop an
+   *  automatic (unset) choice so the router's medium default applies, but never an explicit click. */
+  let reasoningExplicit = false;
 
   // Agent types (modes) — data for the AgentPicker component. The value rides on every
   // sendMessage; labels/descriptions/caps are presentation for the picker's rich cards.
@@ -251,24 +254,23 @@ import { handleToolStatus } from './handlers/toolStatus';
   $('#agent-picker-slot').appendChild(agentPicker.el);
   const modelPicker = createModelPicker({
     value: currentModel,
-    reasoning: currentReasoning,
+    reasoning: currentReasoning ?? '',
     onChange: (value, label) => setModel(value, label),
-    onReasoningChange: (effort) => { currentReasoning = effort; },
+    onReasoningChange: (effort) => { currentReasoning = effort; reasoningExplicit = true; },
   });
   $('#model-picker-slot').appendChild(modelPicker.el);
 
   function setMode(value) {
     const m = MODES.find((x) => x.value === value) || MODES[0];
+    const changed = m.value !== currentMode;
     currentMode = m.value;
     agentPicker.setValue(m.value);
     input.placeholder = MODE_PLACEHOLDERS[currentMode as keyof typeof MODE_PLACEHOLDERS] || input.placeholder;
-    // Choosing Agent defaults reasoning to Medium (selected in the model picker's
-    // segmented control, and sent as reasoningEffort). updateReasoningAvailability
-    // syncs the control and still forces Off when a pinned model can't reason;
-    // loadComposer's per-session restore overwrites this right after its setMode
-    // call, so switching sessions keeps that session's own reasoning choice.
-    if (currentMode === 'agent') {
-      currentReasoning = 'medium';
+    // Leave reasoning unset on mode change so routerProvider.effortForCandidate() applies its
+    // medium default, and an automatic choice never leaks across modes. An explicit click
+    // always survives the switch.
+    if (changed && !reasoningExplicit) {
+      currentReasoning = undefined;
       updateReasoningAvailability();
     }
   }
@@ -1973,9 +1975,9 @@ import { handleToolStatus } from './handlers/toolStatus';
     syncComposer();
     setMode(c ? c.mode : currentMode);
     currentModel = c ? c.model : 'auto';
-    // Fresh session (no saved composer): keep setMode's Agent→Medium default
-    // instead of resetting to Off; a saved session's own choice wins above.
-    currentReasoning = c ? c.reasoning : (currentMode === 'agent' ? 'medium' : 'off');
+    // Saved session: its own choice wins. Fresh session: unset, so the router default (medium) applies.
+    currentReasoning = c ? c.reasoning : undefined;
+    reasoningExplicit = c ? c.reasoning !== undefined : false;
     rebuildModelPicker(); // syncs the model pill label + reasoning availability to currentModel
     pendingAttachments = c && c.attachments ? c.attachments.slice() : [];
     renderChips();
@@ -1997,6 +1999,9 @@ import { handleToolStatus } from './handlers/toolStatus';
   document.addEventListener('visibilitychange', () => { if (document.hidden) closeAc(); });
 
   function setModel(value, label) {
+    // A forced Off from a non-reasoning model is not a user choice; switching to a model that
+    // can think restores the automatic medium default. Explicit picks (reasoningExplicit) stay.
+    if (currentReasoning === 'off' && !reasoningExplicit) currentReasoning = undefined;
     currentModel = value;
     modelPicker.setValue(value, label); // also ends any serving indicator — an explicit pick wins
     updateReasoningAvailability();
@@ -2362,7 +2367,7 @@ import { handleToolStatus } from './handlers/toolStatus';
     }
     if (!supports) currentReasoning = 'off';
     // The segmented control lives inside the model picker popover — reflect value + disabled.
-    modelPicker.setReasoning(currentReasoning, !supports);
+    modelPicker.setReasoning(currentReasoning ?? '', !supports);
   }
 
   // ---------- model picker ----------

@@ -404,6 +404,12 @@ interface StoredSession {
   /** The last todo list this session showed, persisted so a "continue" after a reload can still
    *  splice the remaining items into the resume message (see withResumeContext). */
   lastTodos?: TodoItem[];
+  /** Mode of the last user turn, persisted so a mode change after a reload still gets the
+   *  transcript's [Mode changed] note instead of silently changing tools. */
+  lastMode?: AgentMode;
+  /** Mode a paused turn must resume in. Persisted so a read-only Ask/Plan pause recovered after a
+   *  reload cannot resume with Agent tools. */
+  resumeMode?: AgentMode;
   /** Tool kinds the user chose "Always" for, persisted so the per-tool allowlist survives a reload
    *  instead of re-prompting. Stored as an array (Set isn't JSON-serializable). */
   alwaysAllowTools?: string[];
@@ -630,6 +636,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       pendingPermissions: new Map(),
       alwaysAllowTools: new Set(s.alwaysAllowTools ?? []),
       lastTodos: s.lastTodos,
+      lastMode: s.lastMode,
+      resumeMode: s.resumeMode,
       approvalSeq: 0,
       voteCtx: new Map(),
       cards: [],
@@ -699,6 +707,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         model: s.model, reasoningEffort: s.reasoningEffort, history: s.history, inProgressTurn: s.inProgressTurn,
         userRenamedTitle: s.userRenamedTitle,
         lastTodos: s.lastTodos, alwaysAllowTools: s.alwaysAllowTools.size ? [...s.alwaysAllowTools] : undefined,
+        lastMode: s.lastMode, resumeMode: s.resumeMode,
         checkpoints: s.checkpoints.toJSON(),
         planRun: s.planRun,
       });
@@ -983,8 +992,13 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     await new Promise((r) => setTimeout(r, 150));
     const requestId = `ext-${Date.now()}`;
     const s = this.current();
+    // The command decides what the turn may do, so reflect that mode in the composer too;
+    // otherwise the UI can show Agent while this run is Ask (or vice versa).
+    this.post({ type: 'setMode', sessionId: s.id, mode });
     this.post({ type: 'userEcho', sessionId: s.id, requestId, text });
-    await this.handleSend({ type: 'sendMessage', requestId, text, mode, model: 'auto', reasoningEffort: 'off' });
+    // No reasoningEffort: editor commands use the same router default as the composer.
+    // Forcing 'off' made every Fix/Refactor/Test action ignore a reasoning model.
+    await this.handleSend({ type: 'sendMessage', requestId, text, mode, model: 'auto' });
   }
 
   /** A session with nothing in it yet — no messages, no in-flight run, nothing awaiting a click.
@@ -2880,6 +2894,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     if (s.pendingPlanWork) s.history.push(...s.pendingPlanWork);
     s.pendingPlanWork = undefined;
     s.history.push({ role: 'assistant', content: `Approved plan:\n\n${m.steps}` });
+    // Record the mode before persisting: executePlanRun pushes synthetic agent turns without
+    // going through handleSend's withModeTag.
+    s.lastMode = 'agent';
     this.persist(s.id);
 
     // 2. Switch the user's mode to Agent (their next message also lands in Agent) and show the
@@ -2925,7 +2942,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       text: `Carry out this approved plan now, step by step:\n\n${m.steps}${(() => { const d = formatDecisionsForPrompt(s.planDecisions); s.planDecisions = []; return d ? `\n\n${d}` : ''; })()}`,
       mode: 'agent',
       model: s.model ?? 'auto',
-      reasoningEffort: s.reasoningEffort ?? 'medium',
+      reasoningEffort: s.reasoningEffort,
     });
   }
 
@@ -3243,8 +3260,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       })(),
       // Declared and documented since v3, read by nothing until 2026-09-05 — the engine
       // hardcoded the same 50, so raising it in settings silently did nothing.
-      // Only a value the USER set: unset lets the engine apply its runaway backstop, and the plan
-      // budget scales off an explicit cap only (engine.ts planBudgetFor).
+      // Only a value the USER set: unset lets the engine apply its 200-step runaway backstop.
       maxStepsPerTurn: (() => {
         const i = vscode.workspace.getConfiguration('tiermux.agent').inspect<number>('maxStepsPerTurn');
         return i?.workspaceFolderValue ?? i?.workspaceValue ?? i?.globalValue;
@@ -3612,7 +3628,11 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     const s = this.current();
     const resumeMode: AgentMode = s.resumeMode ?? 'agent';
     this.settlePendingAskUser(s);
-    if (resumeMode !== 'agent') this.post({ type: 'setMode', sessionId: s.id, mode: resumeMode });
+    // Always reflect the mode the resume actually runs in. The old `!== 'agent'` guard left the
+    // composer showing Ask after the user switched away and pressed Continue on an Agent pause —
+    // an agent turn with full tools while the UI said read-only.
+    s.lastMode = resumeMode;
+    this.post({ type: 'setMode', sessionId: s.id, mode: resumeMode });
 
     const carried = (s.lastTodos ?? []).filter((t) => t.status !== 'completed');
     const completedBefore = (s.lastTodos ?? []).filter((t) => t.status === 'completed').length;

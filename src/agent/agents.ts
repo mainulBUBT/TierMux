@@ -14,7 +14,7 @@ export interface AgentDef {
   /** `platform::modelId` pin. Without one the agent routes by `taskKind`. */
   model?: string;
   taskKind?: string;
-  /** Step cap for one delegation. */
+  /** Step cap for one delegation. Unset uses the runner default, 30 (also the hard cap). */
   maxSteps?: number;
   /** Run by the host, not offered to the model through delegateTask. */
   internal?: boolean;

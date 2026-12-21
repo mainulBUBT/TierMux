@@ -5,9 +5,10 @@
  * stub" as a recovery (evicting the dedupe cache) reset the repeat count each time and removed the
  * backstop entirely — 30 reads ran, no stop. The count must survive stubbing.
  *
- * Ask mode then ends with an ANSWER instead of a silent pause: one tool-less continuation after the
- * stuck stop, and a tool-less last step at the step cap; every mode keeps tool results verbatim until
- * the aging budget (~60% of the window) so a round-robin rarely needs re-reading at all.
+ * Ask mode then gets one tool-less continuation after the stuck stop, and empty Ask replies get one
+ * tool-less close; every mode keeps tool results verbatim until the aging budget (~60% of the window)
+ * so a round-robin rarely needs re-reading at all. No mode has its own reading budget: Ask, Plan and
+ * Agent all run to the same cap and pause there.
  * Run: npm run test:e2e:read-loop */
 import * as fs from 'fs';
 import * as os from 'os';
@@ -90,52 +91,38 @@ async function main() {
     ok('so the paused turn carries a plan instead of nothing', !!(r as { plan?: unknown }).plan && (r as { stopReason?: string }).stopReason === 'stuck');
   }
 
-  // ── 3. The step cap: the LAST budgeted step is tool-less and asks for the answer (ask only) ───
+  // ── 3. No per-mode reading budget: Ask/Plan read like Agent; the cap is a plain pause ─────
   {
-    // Cap of 4: three grep steps, then the LAST budgeted step — where a real model, told no more tools,
-    // answers (the mock cannot honour toolChoice, so its scripted 4th step is the answer).
-    const steps: Array<Record<string, unknown>> = [];
-    for (let i = 0; i < 3; i++) steps.push({ toolCalls: [{ toolName: 'grep', input: { pattern: `p${i}`, path: '.' } }] });
-    steps.push({ text: 'Answer from what I found.' });
-    const m = createMockModel(steps as never, 'cap');
-    const r = await run(m, 'ask', { maxStepsPerTurn: 4 });
-    const lastCall = m.calls[3];
-    ok('steps before the last leave toolChoice alone', m.calls.slice(0, 3).every((c) => (c.toolChoice as { type?: string } | undefined)?.type !== 'none'));
-    ok('the last budgeted step is sent toolChoice none plus the wrap-up request',
-      (lastCall?.toolChoice as { type?: string } | undefined)?.type === 'none' && JSON.stringify(lastCall?.messages).includes('Step budget used up'), JSON.stringify(lastCall?.toolChoice));
-    ok('the capped ask turn ships an answer, not a pause', r.text.includes('Answer from what I found') && !r.paused, JSON.stringify({ text: r.text, paused: r.paused }));
+    const reads: Array<Record<string, unknown>> = Array.from({ length: 16 }, (_, i) => ({
+      toolCalls: [{ toolName: 'grep', input: { pattern: `nb${i}`, path: '.' } }],
+    }));
+    for (const mode of ['ask', 'plan'] as const) {
+      const m = createMockModel([...reads, { text: 'Answered after 16 reads.' }] as never, `no-budget-${mode}`);
+      const r = await run(m, mode);
+      ok(`${mode} mode does not wrap at step 15 (reads past it and answers)`,
+        m.calls.length === 17
+        && (m.calls[14]?.toolChoice as { type?: string } | undefined)?.type !== 'none'
+        && (m.calls[15]?.tools?.length ?? 0) > 0
+        && !JSON.stringify(m.calls).includes('Step budget used up')
+        && !JSON.stringify(m.calls).includes('Reading budget used up')
+        && r.text.includes('Answered after 16 reads.'),
+        `${m.calls.length} calls, tools=${m.calls[15]?.tools?.length ?? 0}`);
+    }
 
-    const agentSteps: Array<Record<string, unknown>> = [];
-    for (let i = 0; i < 6; i++) agentSteps.push({ toolCalls: [{ toolName: 'grep', input: { pattern: `p${i}`, path: '.' } }] });
-    const ma = createMockModel(agentSteps as never, 'cap-agent');
-    const ra = await run(ma, 'agent', { maxStepsPerTurn: 4 });
-    ok('agent mode at the cap is unchanged (a resumable pause, no forced step)', ra.paused === true && !ma.calls.some((c) => (c.toolChoice as { type?: string } | undefined)?.type === 'none'));
-  }
-
-  // ── 3b. Plan mode's reading budget: step 15 offers only the closers, and prose stays possible ───
-  {
-    const reads = (): Array<Record<string, unknown>> => [
-      { toolCalls: [{ toolName: 'readFile', input: { path: 'A.php' } }] },
-      ...Array.from({ length: 13 }, (_, i) => ({ toolCalls: [{ toolName: 'grep', input: { pattern: `b${i}`, path: '.' } }] })),
-    ];
-    const offered = (c: { tools: string[] } | undefined) => [...(c?.tools ?? [])].sort().join(',');
-
-    const planned = createMockModel([...reads(), { toolCalls: [{ toolName: 'exitPlanMode', input: { outcome: 'plan', title: 'Fix', interpretation: 'r', steps: [{ what: 'change it', files: ['A.php'], evidence: 'A.php:1' }] } }] }] as never, 'plan-budget');
-    const rp = await run(planned, 'plan');
-    const budgetCall = planned.calls[14];
-    ok('steps before the budget keep the read tools', offered(planned.calls[13]).includes('readFile'), offered(planned.calls[13]));
-    ok('the budget step offers only the closers', offered(budgetCall) === 'askUser,exitPlanMode', offered(budgetCall));
-    ok('and asks for a decision', JSON.stringify(budgetCall?.messages).includes('Reading budget used up'));
-    ok('so the turn ends on a plan, not a pause', !!(rp as { plan?: unknown }).plan && !rp.paused, JSON.stringify({ paused: rp.paused }));
-
-    const answered = createMockModel([...reads(), { text: 'It fails because of A.php:1.' }] as never, 'plan-budget-question');
-    const ra = await run(answered, 'plan');
-    ok('a plan-mode question can still be answered in prose on the budget step',
-      answered.calls.length === 15 && (answered.calls[14]?.toolChoice as { type?: string } | undefined)?.type !== 'required' && ra.text.includes('A.php:1'), `${answered.calls.length} model calls`);
-
-    const short = createMockModel([{ toolCalls: [{ toolName: 'readFile', input: { path: 'A.php' } }] }, { text: 'done' }] as never, 'plan-no-budget');
-    await run(short, 'plan');
-    ok('a short plan turn never sees the budget', !JSON.stringify(short.calls).includes('Reading budget used up'));
+    for (const mode of ['ask', 'agent', 'plan'] as const) {
+      const capped = createMockModel(
+        Array.from({ length: 6 }, (_, i) => ({ toolCalls: [{ toolName: 'grep', input: { pattern: `cap-${mode}-${i}`, path: '.' } }] })) as never,
+        `cap-${mode}`,
+      );
+      const r = await run(capped, mode, { maxStepsPerTurn: 4 });
+      ok(`${mode} mode pauses at an explicit cap without a synthetic wrap step`,
+        r.paused === true
+        && capped.calls.length === 4
+        && !capped.calls.some((c) => (c.toolChoice as { type?: string } | undefined)?.type === 'none')
+        && !JSON.stringify(capped.calls).includes('Step budget used up')
+        && !JSON.stringify(capped.calls).includes('Reading budget used up'),
+        `${capped.calls.length} calls, paused=${r.paused}`);
+    }
   }
 
   // ── 3c. Every model failed mid-turn: a resumable stop, never half a thought shipped as the answer ──
@@ -246,8 +233,55 @@ async function main() {
     ok('a mutating command clears the cache — the re-read is fresh, never the pre-write copy', mutLast.includes('MUTATED-BY-COMMAND') && !mutLast.includes('Identical readFile call'), mutLast.includes('MUTATED-BY-COMMAND') ? 'marker present' : 'marker MISSING');
   }
 
+  // ── 7. Ask mode: empty act/report-gap close, dedupe, and mode-aware taskKind ──────────────────
+  {
+    const askEmpty = createMockModel([
+      { toolCalls: [{ toolName: 'readFile', input: { path: 'A.php' } }] },
+      { text: '' },
+      { text: 'Recovered answer from A.php:1.' },
+    ] as never, 'ask-report-gap');
+    const re = await run(askEmpty, 'ask');
+    ok('ask mode with tools + empty reply gets one tool-less continuation',
+      askEmpty.calls.length === 3
+      && (askEmpty.calls[2]?.toolChoice as { type?: string } | undefined)?.type === 'none'
+      && (askEmpty.calls[2]?.tools?.length ?? 0) === 0
+      && re.text.includes('Recovered answer from A.php:1.'),
+      `${askEmpty.calls.length} calls, tools=${askEmpty.calls[2]?.tools?.length ?? 0}, text=${JSON.stringify(re.text)}`);
+
+    const askSilent = createMockModel([
+      { text: '' },
+      { text: 'Recovered direct answer.' },
+    ] as never, 'ask-act-gap');
+    const rs = await run(askSilent, 'ask');
+    ok('ask mode with no tools + empty reply also gets one tool-less continuation',
+      askSilent.calls.length === 2
+      && (askSilent.calls[1]?.toolChoice as { type?: string } | undefined)?.type === 'none'
+      && (askSilent.calls[1]?.tools?.length ?? 0) === 0
+      && rs.text.includes('Recovered direct answer.'),
+      `${askSilent.calls.length} calls, tools=${askSilent.calls[1]?.tools?.length ?? 0}, text=${JSON.stringify(rs.text)}`);
+
+    const dupCmd = createMockModel([
+      { toolCalls: [{ toolName: 'runCommand', input: { command: 'ls' } }] },
+      { toolCalls: [{ toolName: 'runCommand', input: { command: 'ls' } }] },
+      { text: 'done' },
+    ] as never, 'dedupe-ro-cmd');
+    await run(dupCmd, 'ask');
+    const dupLast = JSON.stringify(dupCmd.calls.at(-1)?.messages ?? '');
+    ok('identical read-only runCommand is served from turn cache',
+      dupLast.includes('Identical runCommand call #2'),
+      dupLast.slice(Math.max(0, dupLast.indexOf('Identical runCommand') - 10), Math.max(0, dupLast.indexOf('Identical runCommand') + 60)));
+
+    const planRoute = createMockModel([{ text: 'ok' }] as never, 'plan-task-kind');
+    const pr = await run(planRoute, 'plan', { messages: [{ role: 'user', content: 'update the cache handler' }] });
+    ok('plan mode routes as taskKind plan', pr.taskKind === 'plan', pr.taskKind);
+
+    const askRoute = createMockModel([{ text: 'ok' }] as never, 'ask-task-kind');
+    const ar = await run(askRoute, 'ask', { messages: [{ role: 'user', content: 'update the cache handler' }] });
+    ok('ask mode never routes ambiguous/action text as agent or coding', ar.taskKind === 'chat', ar.taskKind);
+  }
+
   fs.rmSync(root, { recursive: true, force: true });
-  console.log(bad === 0 ? '\nRepeat-read backstop and ask-mode wrap-up hold.' : `\n${bad} FAILED`);
+  console.log(bad === 0 ? '\nRepeat-read backstop, silent-close recovery and no-budget loop hold.' : `\n${bad} FAILED`);
   process.exit(bad === 0 ? 0 : 1);
 }
 void main();

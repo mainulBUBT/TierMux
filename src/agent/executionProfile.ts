@@ -27,8 +27,7 @@ const FREE_PRUNE_TARGET_MAX = 131_072;
 
 /** Whether this model rides a free lane: the catalog's own `free` tag, or a platform whose
  *  tier needs no key at all (kilo/pollinations/opencode/…). Either way the provider is an
- *  uncached free gateway as far as prompt cost is concerned. Exported for the router's
- *  free-lane reasoning-effort default (routerProvider.effortForCandidate). */
+ *  uncached free gateway as far as prompt cost is concerned. */
 export function isFreeLane(model: CatalogModel): boolean {
   if (model.tags?.includes('free')) return true;
   return allPlatformInfo().some((p) => p.platform === model.platform && p.keyless);

@@ -55,10 +55,8 @@ const SMALL_WINDOW_MAX = 16_384;
  *  round-robin on any window (live repros: ask 2026-09-21 ~6 min; agent 2026-09-29 ~7 min). */
 const AGING_BUDGET_FRACTION = 0.7;
 
-/** Ask mode ends with an ANSWER, not a silent pause. The last budgeted step is tool-less and a stuck
- *  turn gets one tool-less continuation — both mechanical (budget arithmetic / the repeat guard's own
- *  signal), neither judges the answer. */
-const BUDGET_WRAPUP = 'Step budget used up. Answer the user now from what you have already read — no more tool calls. Cite path:line and say plainly what you could not confirm.';
+/** A stuck read turn gets one tool-less continuation — mechanical (the repeat guard's own signal),
+ *  never a judgment of the answer. */
 const STUCK_WRAPUP = 'You keep re-reading the same files without converging. Stop using tools and answer the user\'s question now from what you have already found — cite path:line and say plainly what you could not confirm.';
 /** Plan mode's version: the only closes are tool calls, so the stuck continuation forces a closer
  *  (PLAN_CLOSERS) instead of prose. Probe 2026-09-29: a stuck plan turn ended with no plan, no
@@ -252,20 +250,10 @@ const planAccepted: StopCondition<ToolSet> = ({ steps }) =>
  *  takes 0 for a truly unlimited turn. */
 const DEFAULT_MAX_STEPS = 200;
 
-/** Plan mode's reading budget: on this step only the closers are offered, once. A count, never a
- *  judgment. Prose stays possible because a plan-mode question is answered, not planned. Repro:
- *  agentBench at 1e008b8, real providers: plan-feature 20 steps and plan-php-feature 17 steps both
- *  ran into the 600s timeout with no plan. */
-const PLAN_STEP_BUDGET = 15;
-/** Plan-mode closers step. Scales with a cap the USER set — a raised maxStepsPerTurn (the
- *  big-task opt-in) used to be nullified by the flat 15. The default backstop and "unlimited"
- *  keep the repro'd 15: scaling off them handed plan turns 60 steps. Ceiling 60: beyond that a
- *  plan turn is wandering, not planning. */
-function planBudgetFor(userCap: number | undefined): number {
-  if (!userCap || userCap <= 0) return PLAN_STEP_BUDGET;
-  return Math.min(60, Math.max(PLAN_STEP_BUDGET, Math.floor(userCap / 3)));
-}
-const PLAN_BUDGET_WRAPUP = 'Reading budget used up. Decide now from the files you have already read: exitPlanMode with concrete steps (real paths, path:line for each), askUser if you are genuinely unsure which reading the user meant, or, if the user asked a question, answer it directly.';
+/** Plan and Ask once wrapped after a fixed 15 reading steps (with a retuned wrap-up prompt and,
+ *  for Plan, only the closers). Removed 2026-12-21 at the owner's request: other coding agents do
+ *  not impose a mode-specific reading limit, and the artificial step cut off legitimate work. The
+ *  200-step runaway cap plus the repeat/stuck guard are the only limits every mode now shares. */
 
 /** Todos this turn declared complete get ONE evidence check, then at most one fix pass — the
  *  same bounded shape as the verify gate, and for the same reason: the user should not have to
@@ -381,10 +369,14 @@ export async function runTurn(_router: unknown, opts: AgentOpts): Promise<AgentR
   let turnPass = 0;
   const modelMessages = toModelMessages(opts.messages);
   // Classified here, once per turn — the picker sees no messages and would route everything as chat.
+  // Mode wins when it narrows the turn: plan turns use the `plan` table (unless visual input needs
+  // a vision model), and ask turns never fall through to `agent`/`coding` (keeping debug/longContext/
+  // vision/trivial intact so bug questions and large pastes still route properly).
   const userTurns = opts.messages.filter((m) => m.role === 'user');
   const latestUserContent = userTurns[userTurns.length - 1]?.content;
   const latestKinds = latestUserContent !== undefined ? attachmentKindsFromContent(latestUserContent) : [];
-  const taskKind: TaskKind = (opts.taskKind as TaskKind | undefined) ?? classifyConversation(
+  const hasVisual = latestKinds.some((k) => k === 'image' || k === 'pdf');
+  const classifiedKind: TaskKind = classifyConversation(
     userTurns.map((m) => contentToString(m.content)),
     {
       mentions: opts.mentionCount,
@@ -393,6 +385,12 @@ export async function runTurn(_router: unknown, opts: AgentOpts): Promise<AgentR
       attachments: latestKinds.length,
     },
   ).kind;
+  const modeAwareKind: TaskKind = !hasVisual && opts.mode === 'plan'
+    ? 'plan'
+    : !hasVisual && opts.mode === 'ask' && (classifiedKind === 'agent' || classifiedKind === 'coding')
+      ? 'chat'
+      : classifiedKind;
+  const taskKind: TaskKind = (opts.taskKind as TaskKind | undefined) ?? modeAwareKind;
   diagLog('engine.taskKind', taskKind);
   // exitPlanMode's validated structure; the host renders the plan card from it. Last call wins.
   let proposedPlan: ProposedPlan | undefined;
@@ -538,7 +536,8 @@ export async function runTurn(_router: unknown, opts: AgentOpts): Promise<AgentR
   // (toolChoice 'required' + PLAN_CLOSERS). Does not pin WHICH closer — pinning exitPlanMode
   // forced a plan out of a hesitating model (2026-09-01); askUser is the other legitimate close.
   let forcePlanToolOnNextStep = false;
-  // Armed for the ask-mode stuck wrap-up: step 0 must answer in prose (toolChoice 'none').
+  // Armed for a tool-less close (Ask silent close, or Agent/Ask stuck wrap-up): step 0 must
+  // answer in prose (toolChoice 'none').
   let forceAnswerOnNextStep = false;
   /** The only two tool calls that close a plan-mode turn. askUser does not stop the turn — its
    *  answer comes back and the loop continues. */
@@ -681,8 +680,6 @@ export async function runTurn(_router: unknown, opts: AgentOpts): Promise<AgentR
           : undefined;
         const forcePlan = forcePlanToolOnNextStep && stepNumber === 0;
         const forceAnswer = forceAnswerOnNextStep && stepNumber === 0;
-        // Ask mode's last budgeted step: no tools, write the answer (unlimited budgets never reach it).
-        const budgetWrapUp = opts.mode === 'ask' && Number.isFinite(maxSteps) && maxSteps > 1 && stepNumber === maxSteps - 1;
         // Age FIRST (every step, against the aging budget), then compact against the aged transcript.
         // tiermux.agent.toolCompaction sets only the aging threshold: 'off', 'light' (2,000
         // chars), 'aggressive' (800). Unknown values → light.
@@ -711,27 +708,14 @@ export async function runTurn(_router: unknown, opts: AgentOpts): Promise<AgentR
           });
           filteredSteer = baseMessages.length !== before;
         }
-        if (budgetWrapUp) {
-          return {
-            messages: [...baseMessages, { role: 'user' as const, content: BUDGET_WRAPUP }],
-            toolChoice: 'none' as const,
-          };
-        }
-        if (opts.mode === 'plan' && !proposedPlan && stepNumber > 0 && stepNumber === planBudgetFor(opts.maxStepsPerTurn) - 1) {
-          diagLog('engine.planBudget', `step ${stepNumber}: only the closers are offered`);
-          return {
-            messages: [...baseMessages, { role: 'user' as const, content: PLAN_BUDGET_WRAPUP }],
-            activeTools: PLAN_CLOSERS,
-          };
-        }
         return {
           ...(stepMessages || filteredSteer ? { messages: baseMessages } : {}),
-          ...(forceAnswer ? { toolChoice: 'none' as const } : {}),
+          ...(forceAnswer ? { activeTools: [], toolChoice: 'none' as const } : {}),
           // forcePlan's activeTools wins over the small-window offer: on this one step the turn
           // has to close, and every tool outside PLAN_CLOSERS is a way not to.
           ...(forcePlan
             ? { activeTools: PLAN_CLOSERS, toolChoice: 'required' as const }
-            : offer ? { activeTools: offer } : {}),
+            : !forceAnswer && offer ? { activeTools: offer } : {}),
         };
       },
       // planAccepted: an accepted plan is the end of a plan-mode turn — a further step could
@@ -1070,12 +1054,15 @@ export async function runTurn(_router: unknown, opts: AgentOpts): Promise<AgentR
   // (both tool calls) or a prose answer to a question, so no tool call + non-question = unclosed.
   // The reply's shape is deliberately NOT tested — a narration regex was a tower.
   const planGap = opts.mode === 'plan' && !proposedPlan;
+  // Ask's only close is an answer, so a silent close is unclosed whether or not tools ran; this
+  // is the existing act/report-gap trigger applied to a read-only turn (reset invariant 3).
+  const askGap = opts.mode === 'ask' && (actGap || reportGap);
   if (
-    (opts.mode === 'agent' || planGap)
+    (opts.mode === 'agent' || planGap || askGap)
     && !askDismissed
     && !opts.abortSignal?.aborted
     && outcome.finishReason === 'stop'
-    && !looksLikeQuestion
+    && (opts.mode === 'ask' || !looksLikeQuestion)
     && (actGap || reportGap || planGap)
   ) {
     diagLog('engine.applyNudge', `${planGap ? 'plan-gap (no exitPlanMode call)' : reportGap ? 'report-gap (tools ran, empty synthesis)' : 'act-gap (no tools ran, empty reply)'} (textLen=${outcome.text.length}) — continuation pass`);
@@ -1087,7 +1074,10 @@ export async function runTurn(_router: unknown, opts: AgentOpts): Promise<AgentR
     // toolChoice makes the SDK raise ToolChoiceViolationError on that step: the turn still ships the
     // second narration, is not failed, and reports finishReason 'error' (nothing reads it).
     // Pinned by exitPlanMode.e2e.ts 4d.
+    const askReportGap = opts.mode === 'ask' && reportGap;
+    const askActGap = opts.mode === 'ask' && actGap;
     forcePlanToolOnNextStep = planGap;
+    forceAnswerOnNextStep = askReportGap || askActGap;
     try {
       await runPass([
         ...modelMessages,
@@ -1096,15 +1086,20 @@ export async function runTurn(_router: unknown, opts: AgentOpts): Promise<AgentR
           role: 'user',
           content: planGap
             ? 'You stopped mid-investigation without finishing. You cannot edit files in this mode, so you must close this turn with a tool call NOW: either exitPlanMode with the concrete steps for the change the user asked for — using the files you have already read, naming the real paths and the path:line that justifies each step — or, if you are genuinely unsure which of two readings the user meant, askUser with those readings as options. Do not end the turn describing what you are about to look at next, and do not invent steps to fill a plan you are not sure about.'
-            : reportGap
-              ? 'You ran tools but ended the turn without a final answer. CLOSE the task now: tell the user what you found or changed (with file paths) and the result. If the task is not actually finished, keep working with your tools instead of stopping. Never end a turn silently.'
-              : 'You stopped after describing what you would do — no tool ran and no file changed. Continue NOW: perform the task yourself with your tools (readFile to inspect, editFile/writeFile to change, then re-read the changed region to verify). Only reply in prose, without tools, if the task genuinely requires no file change.',
+            : askReportGap
+              ? 'You ran tools but ended the turn without an answer. Answer the user now from what you already read — cite path:line and say plainly what you could not confirm.'
+              : askActGap
+                ? 'You ended the turn without an answer or a tool call. Answer the user now from what you already know and what is in the conversation — cite anything you observed and say plainly what you could not confirm. No more tools this step.'
+                : reportGap
+                ? 'You ran tools but ended the turn without a final answer. CLOSE the task now: tell the user what you found or changed (with file paths) and the result. If the task is not actually finished, keep working with your tools instead of stopping. Never end a turn silently.'
+                : 'You stopped after describing what you would do — no tool ran and no file changed. Continue NOW: perform the task yourself with your tools (readFile to inspect, editFile/writeFile to change, then re-read the changed region to verify). Only reply in prose, without tools, if the task genuinely requires no file change.',
         },
       ]).consumeStream({ onError: passError('nudge') }).then(settleUnsettled, (e: unknown) => { settleUnsettled(); throw e; });
     } catch {
       // Keep the pass-1 output rather than failing the turn.
     } finally {
       forcePlanToolOnNextStep = false;
+      forceAnswerOnNextStep = false;
     }
     continued = true;
     // act-gap repeated through the continuation ⇒ this model talks instead of acting;
@@ -1447,6 +1442,7 @@ export async function runTurn(_router: unknown, opts: AgentOpts): Promise<AgentR
     platform: served.platform,
     model: served.model,
     runtimeName: served.runtimeName,
+    taskKind,
     workMessages,
     changedFiles,
     ...(verifyOutcome ? { verifyOutcome } : {}),

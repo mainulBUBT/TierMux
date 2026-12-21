@@ -198,7 +198,7 @@ export interface MentionItem {
 // Webview -> Extension
 export type InMessage =
   | { type: 'ready' }
-  | { type: 'sendMessage'; requestId: string; text: string; mode: Mode; model: string; reasoningEffort: ReasoningEffort; attachments?: Attachment[]; attachmentKinds?: Array<'file' | 'image' | 'pdf' | 'doc'>; /** Sent mid-turn: the webview holds its bubble until the host echoes it as it runs. */ queued?: boolean }
+  | { type: 'sendMessage'; requestId: string; text: string; mode: Mode; model: string; reasoningEffort?: ReasoningEffort; attachments?: Attachment[]; attachmentKinds?: Array<'file' | 'image' | 'pdf' | 'doc'>; /** Sent mid-turn: the webview holds its bubble until the host echoes it as it runs. */ queued?: boolean }
   /** Pull a queued/steering send back into the composer (queue chip click). */
   | { type: 'dequeue'; sessionId?: string; requestId: string }
   | { type: 'approvePlan'; requestId: string; approved: boolean; steps: string }

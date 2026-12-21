@@ -268,12 +268,13 @@ plan, on the shared `askUser` card, and a plan that reaches the card is still se
   (second narration ships, not failed; `finishReason` reads `'error'`, which nothing consumes). Pinned
   by `exitPlanMode.e2e.ts` 4d — do not add a handler without a live dead-end.
 
-- **Reading budget (2026-11-04).** On step 15 of a plan turn (`PLAN_STEP_BUDGET`) the only tools
-  offered are `PLAN_CLOSERS`, once, with `PLAN_BUDGET_WRAPUP`. It only counts steps and uses no
-  continuation pass. `toolChoice` stays free, so a plan-mode question can still be answered in
-  prose, and a rejected `exitPlanMode` gets its read tools back to recover. Repro is agentBench with
-  real providers, not a user session: plan-feature (20 steps) and plan-php-feature (17 steps) both
-  hit the 600s timeout with no plan. Pinned by `test:e2e:read-loop` (3b).
+- **No per-mode reading budget (removed 2026-12-21).** Plan used to wrap after 15 reading steps
+  (or a smaller user cap), offering only `PLAN_CLOSERS` with `PLAN_BUDGET_WRAPUP`. That cut off
+  legitimate investigation and added synthetic wrap-up turns, so the owner asked for the natural
+  loop other coding agents use. Plan now shares the 200-step runaway cap with Agent and Ask and
+  pauses there; `maxStepsPerTurn` is the only step control. The repeat/stuck guard and its ONE
+  continuation remain, and that continuation still forces `PLAN_CLOSERS` so a guard-stopped plan
+  cannot vanish. Pinned by `test:e2e:read-loop` (3: no wrap at 16 reads; explicit cap pauses).
 
 - **Shell writes are denied (2026-11-04).** A plan-mode `runCommand` that plainly writes files
   (`writesFiles`: a redirect, `tee`, `touch`, `mkdir`, `rm`, `rmdir`, `mv`, `cp`, `ln`, `sed -i`, or an

@@ -96,6 +96,21 @@ async function main(): Promise<void> {
   ok('4e. the final step is told to write the report', JSON.stringify(wrapModel.calls[2]?.messages).includes('Write your final report now'));
   ok('4f. the report reaches the parent', wrapped.summary.includes('secret-token-123'), wrapped.summary.slice(0, 100));
 
+  // ── 4g. Default step cap is 30, not the old 8-step fallback ───────────────
+  const defaultModel = createMockModel([
+    ...Array.from({ length: 29 }, () => ({
+      toolCalls: [{ toolName: 'readFile', input: { path: 'notes.txt', offset: 1, limit: 1 } }],
+    })),
+    { text: 'Report: reached the default 30-step budget.' },
+  ], 'subagent-default');
+  const defaulted = await runWithWorkspaceRoot(ws.root, () => runSubagent({
+    task: 'Use the default step budget.',
+    model: defaultModel as never,
+  }));
+  const defaultChoice = (defaultModel.calls[29]?.toolChoice as { type?: string } | undefined)?.type;
+  ok('4g. default step cap is 30', defaulted.stepsCount === 30, `steps=${defaulted.stepsCount}`);
+  ok('4h. the default final step is tool-less', defaultChoice === 'none', JSON.stringify(defaultModel.calls[29]?.toolChoice));
+
   // ── 5. Validation — no model call on an empty task ────────────────────────
   const tool = buildV3ToolSet('agent').delegateTask;
   const empty = await tool.execute!({ task: '   ' } as never, { tools: {} as never });

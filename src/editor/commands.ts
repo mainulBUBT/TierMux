@@ -13,7 +13,8 @@ interface Action {
 const ACTIONS: Action[] = [
   {
     command: 'tiermux.explainSelection',
-    mode: 'plan',
+    // Explain is Q&A, not a plan request. It used Plan only while there was no Ask mode.
+    mode: 'ask',
     build: (c) => `Explain this ${c.lang} code from \`${c.path}\`:\n\n\`\`\`${c.lang}\n${c.code}\n\`\`\``,
   },
   {

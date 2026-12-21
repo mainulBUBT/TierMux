@@ -5,6 +5,40 @@ All notable changes to TierMux are documented here. The format is loosely
 
 ## [Unreleased]
 
+### Changed — natural loops and stronger defaults (2026-12-21)
+
+- **Ask and Plan no longer have a 15-step reading budget.** They wrapped earlier than Agent with
+  synthetic wrap-up prompts, cutting off legitimate investigation; the owner asked for the
+  natural loop other coding agents use. Removed `READING_STEP_BUDGET`/`readingBudgetFor` and
+  both wrap-up steps:
+  every mode now runs to the shared 200-step runaway backstop (still resumable), and a
+  user-set `maxStepsPerTurn` is the only step control. Repeat/stuck detection and its ONE
+  continuation remain; Plan's stuck continuation still offers only its closers.
+- **Unset reasoning effort is medium on every lane.** The free-lane default had been `low` since
+  2026-12-13 for latency; that weakened reasoning, thinking and coding. An explicit user choice
+  still wins and survives mode/model switches. Editor commands no longer force `off`.
+- **Agent prompt asks for complete code.** On a non-trivial edit the model thinks through the
+  design and call sites, writes complete code (no stubs/TODOs), handles edge cases, verifies the
+  APIs it calls and keeps the diff scoped. No new controller or judge was added.
+- **Ask's silent close gets ONE tool-less continuation** (the existing Agent act/report-gap
+  trigger), and Agent/Ask forced-answer steps now withdraw all tools.
+- **Sub-agents use their 30-step budget by default.** Explore and review set no `maxSteps`, so the
+  runner fallback still gave them 8 — seven working steps before the tool-less report step — even
+  though the hard cap was already 30. The fallback now matches the cap; audit keeps its explicit
+  6. A delegated investigation gets the same room to finish that the parent's loop has.
+  Pinned by `test:e2e:delegate-task` (4g).
+
+### Fixed — modes keep their identity across pauses, reloads, and editor actions (2026-12-21)
+
+- `lastMode`/`resumeMode` persist with the session. Continue runs and shows the mode of the
+  paused turn (it could resume with Agent tools while the composer said Ask), approving a plan
+  records Agent, Explain uses Ask, editor actions reflect their mode, and a fresh session uses
+  the router default instead of a stale `Off`.
+- Identical read-only calls in one turn are served from the turn cache; mutating commands clear
+  it, so repeated reads no longer cost another round trip.
+- The trivial keyless route now names `opencode::deepseek-v4.1-flash-free` after the Kilo
+  ernie row left the catalog.
+
 ## [3.0.9] — 2026-12-18
 
 ### Fixed — a failed fetch names its cause (2026-12-13)
@@ -380,7 +414,8 @@ every item is mechanical — no extra model call, no answer judging.
 - **Step cap is a 200-step runaway backstop** (was unlimited since 2026-11-11). A
   fail/succeed/fail alternation clears the repeat-failure table on every success, so nothing bounded
   it. A hit is the resumable pause; `0` still means no cap. Plan mode's reading budget is 15 again
-  unless the user sets the cap (it had silently become 60).
+  unless the user sets the cap (it had silently become 60). Plan's separate reading budget was removed
+  on 2026-12-21; all modes now share this cap only.
 - **Focus pulse removed.** No live repro (core-reset rule), Cline itself retired the Focus Chain it
   imitated, and the todo list already sits verbatim in the transcript.
 - **Router: a context-overflow drop no longer duplicates the chain.** `candidates.length =
@@ -422,9 +457,10 @@ every item is mechanical — no extra model call, no answer judging.
   Go (methods with receivers, types), Rust (incl. `impl` first-segment), Java/C# (classes,
   records, structs), Ruby, Kotlin, Swift, Scala, Dart — a repo of any framework, not just the
   maintainer's stack.
-- **Research sub-agents run to 30 steps** (was 15): an unfamiliar codebase routinely needed more
-  than 15 read/grep steps; the budget is the subagent's isolated context (only its summary
-  returns), not its step count. Read-only by design stays.
+- **Research sub-agents' hard cap is 30 steps** (was 15; the default was raised to 30 on
+  2026-12-21): an unfamiliar codebase routinely needed more than 15 read/grep steps; the budget is
+  the subagent's isolated context (only its summary returns), not its step count. Read-only by
+  design stays.
 - **The todo audit fires only on multi-todo turns** (≥3 items): one declared-done item is trivia,
   three is a plan worth checking — and the audit pass is a full-context model call.
 - **Week-2 harness fixes: long turns stay on track, and verification stops costing the whole
