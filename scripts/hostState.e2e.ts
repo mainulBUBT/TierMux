@@ -17,6 +17,7 @@ interface Probe {
   persist(sessionId: string): void;
   handleRevertTo(s: Session, requestId: string): Promise<void>;
   settlePendingApprovals(s: Session, approved: boolean): void;
+  runExplore(m: { requestId: string; text: string }, rest: string, target?: Session): Promise<void>;
 }
 
 /** A probe with only the host surface these methods touch. */
@@ -113,8 +114,31 @@ console.log('\n— "Revert to here" leaves no per-turn state behind (B6) —');
     void p.handleRevertTo(s2, 'r2').then(() => {
       ok('a resume mode nothing in the transcript justifies is cleared', s2.resumeMode === undefined, String(s2.resumeMode));
       ok('and its todo list goes with it', s2.lastTodos === undefined);
-      approvals();
+      explore(); // its own assertions chain into approvals()
     });
+  });
+}
+
+function explore() {
+  console.log('\n— Stop reaches a QUEUED /explore batch (B2) —');
+  // stopRun RESOLVES a queued entry instead of rejecting it, so acquireRunSlot returns normally.
+  // /explore was the only runner without the supersession re-check, so the whole batch ran to
+  // completion and appended its report after the user pressed Stop.
+  const { p, posted } = probe();
+  const s = sess({ activeRequestId: 'r-old' });
+  p.sessions.set('s1', s);
+  const statuses: Array<[string, string]> = [];
+  p.setStatus = (id: string, st: string) => { statuses.push([id, st]); };
+  let released = 0;
+  p.acquireRunSlot = async () => {
+    s.activeRequestId = undefined; // exactly what stopRun() does while the batch waits in the queue
+    return () => { released++; };
+  };
+  void p.runExplore({ requestId: 'r-old', text: '/explore Q1?\nQ2?' }, 'Q1?\nQ2?', s).then(() => {
+    ok('the freed slot is released exactly once', released === 1, String(released));
+    ok('the stopped batch never starts (no busy, no report)', !posted.some((m) => m.type === 'busy') && !posted.some((m) => m.type === 'assistantMessage'), JSON.stringify(posted.map((m) => m.type)));
+    ok('the session is left idle', statuses.some(([id, st]) => id === 's1' && st === 'idle'), JSON.stringify(statuses));
+    approvals();
   });
 }
 

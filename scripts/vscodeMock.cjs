@@ -11,6 +11,24 @@ class EventEmitter {
   dispose() {}
 }
 
+/** CancellationTokenSource, as the host uses it: `tokenToAbortSignal` only reads
+ *  `isCancellationRequested` and subscribes through `onCancellationRequested`. */
+class CancellationTokenSource {
+  constructor() {
+    const listeners = [];
+    this.token = {
+      isCancellationRequested: false,
+      onCancellationRequested: (fn) => {
+        listeners.push(fn);
+        return { dispose: () => { const i = listeners.indexOf(fn); if (i >= 0) listeners.splice(i, 1); } };
+      },
+    };
+    this.fire = () => { for (const fn of [...listeners]) fn(); };
+  }
+  cancel() { this.token.isCancellationRequested = true; this.fire(); }
+  dispose() {}
+}
+
 const vscodeMock = {
   workspace: {
     workspaceFolders: undefined, // set by the test via setWorkspaceRoot() below
@@ -75,6 +93,7 @@ const vscodeMock = {
     },
   },
   EventEmitter,
+  CancellationTokenSource,
   FileType: { Unknown: 0, File: 1, Directory: 2, SymbolicLink: 64 },
   DiagnosticSeverity: { Error: 0, Warning: 1, Information: 2, Hint: 3 },
   CodeActionKind: { QuickFix: { value: 'quickfix' }, Refactor: { value: 'refactor' }, Source: { value: 'source' } },

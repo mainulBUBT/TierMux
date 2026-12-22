@@ -1234,6 +1234,20 @@ function createPickerProvider(providerOpts: RouterProviderOptions): LanguageMode
             // Everything the reasoning channel carried — feeds the nudge decision and the
             // last-resort fold below.
             let reasoningAccum = '';
+            /** Streams a reasoning chunk, but does NOT open the block for whitespace alone. A
+             *  candidate whose reasoning channel carries only "\n" has shown the user nothing, so
+             *  leaving `reasoningStarted` false keeps the silent-candidate failover below armed —
+             *  before this, one newline on that channel marked the empty answer HEALTHY and ended
+             *  the turn blank (audit 2026-12-22). The held whitespace is flushed with the first
+             *  real chunk so the streamed text matches the accumulated one. */
+            const emitReasoning = (chunk: string): void => {
+              reasoningAccum += chunk;
+              if (reasoningStarted) { controller.enqueue({ type: 'reasoning-delta', id: reasoningId, delta: chunk }); return; }
+              if (!reasoningAccum.trim()) return;
+              reasoningStarted = true;
+              controller.enqueue({ type: 'reasoning-start', id: reasoningId });
+              controller.enqueue({ type: 'reasoning-delta', id: reasoningId, delta: reasoningAccum });
+            };
             let textAccum = '';
             let nextLoopCheck = 600;
             let looped = false;
@@ -1398,11 +1412,7 @@ function createPickerProvider(providerOpts: RouterProviderOptions): LanguageMode
                     if (contentTimer) { clearTimeout(contentTimer); contentTimer = undefined; }
                     if (idleGate > 0 && !idleTimer) idleTimer = armStall(idleGate, 'data mid-stream');
                   }
-                  if (split.reasoning) {
-                    reasoningAccum += split.reasoning;
-                    if (!reasoningStarted) { reasoningStarted = true; controller.enqueue({ type: 'reasoning-start', id: reasoningId }); }
-                    controller.enqueue({ type: 'reasoning-delta', id: reasoningId, delta: split.reasoning });
-                  }
+                  if (split.reasoning) emitReasoning(split.reasoning);
                   if (split.text) {
                     if (!textStarted) { textStarted = true; controller.enqueue({ type: 'text-start', id: textId }); }
                     controller.enqueue({ type: 'text-delta', id: textId, delta: split.text });
@@ -1451,11 +1461,7 @@ function createPickerProvider(providerOpts: RouterProviderOptions): LanguageMode
               if (loopCut) { looped = true; finish = 'stop'; }
 
               const flushed = splitter.flush();
-              if (flushed.reasoning) {
-                reasoningAccum += flushed.reasoning;
-                if (!reasoningStarted) { reasoningStarted = true; controller.enqueue({ type: 'reasoning-start', id: reasoningId }); }
-                controller.enqueue({ type: 'reasoning-delta', id: reasoningId, delta: flushed.reasoning });
-              }
+              if (flushed.reasoning) emitReasoning(flushed.reasoning);
               if (flushed.text) {
                 textAccum += flushed.text;
                 if (!textStarted) { textStarted = true; controller.enqueue({ type: 'text-start', id: textId }); }

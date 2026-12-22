@@ -668,6 +668,31 @@ async function main() {
     ok('53. keyed reasoning lanes keep the historical medium when effort is unset', wireEffort(r3.bodies[0] ?? '') === 'medium', wireEffort(r3.bodies[0] ?? ''));
   }
 
+  console.log('— whitespace-only reasoning is NOT a healthy empty step (audit 2026-12-22) —');
+  {
+    // A candidate that puts "\n\n" on its reasoning channel and nothing else has shown the user
+    // nothing — but opening the reasoning block there marked the empty answer HEALTHY and the
+    // turn ended blank instead of failing over.
+    const WS = 'ws-head', GOOD = 'ws-good';
+    const frame = (model: string, delta: Record<string, unknown>, finish: string | null = null): Uint8Array => new TextEncoder()
+      .encode(`data: ${JSON.stringify({ id: 'x', object: 'chat.completion.chunk', model, choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`);
+    const done = (c: ReadableStreamDefaultController<Uint8Array>): void => {
+      c.enqueue(new TextEncoder().encode('data: [DONE]\n\n'));
+      c.close();
+    };
+    const failovers: string[] = [];
+    const r = await streamOnce([entry('groq', WS, 0), entry('groq', GOOD, 1)], {
+      [WS]: (c) => { c.enqueue(frame(WS, { reasoning_content: '\n\n' })); c.enqueue(frame(WS, {}, 'stop')); done(c); },
+      [GOOD]: (c) => { c.enqueue(frame(GOOD, { content: 'from the second' })); c.enqueue(frame(GOOD, {}, 'stop')); done(c); },
+    }, {}, { onFailover: (from, reason) => failovers.push(`${from}: ${reason}`) });
+    ok('55. a whitespace-only reasoning step fails over instead of shipping an empty turn',
+      r.dialed.join(',') === `${WS},${GOOD}` && r.text === 'from the second',
+      JSON.stringify({ dialed: r.dialed, text: r.text, failovers }));
+    ok('56. and the whitespace head is reported unhealthy, not healthy',
+      isInCooldown('groq', WS) && !isInCooldown('groq', GOOD),
+      JSON.stringify({ head: isInCooldown('groq', WS), good: isInCooldown('groq', GOOD) }));
+  }
+
   console.log('— a resumed session on a CUSTOM endpoint dials WITH its key (audit 2026-12-22) —');
   {
     // getApiKeysFor('custom') with no modelId returns [''] (picker.ts), so the session-sticky
