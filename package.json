@@ -689,6 +689,7 @@
     "watch": "node esbuild.js --watch",
     "typecheck": "tsc --noEmit",
     "typecheck:lib": "tsc -p tsconfig.lib.json",
+    "test:e2e:attachments": "esbuild scripts/attachments.e2e.ts --bundle --platform=node --format=cjs --external:vscode --external:mammoth --outfile=dist/attachments.e2e.cjs && node -r ./scripts/vscodeMock.cjs dist/attachments.e2e.cjs",
     "test:e2e:workReport": "esbuild scripts/workReport.e2e.ts --bundle --platform=node --format=cjs --external:vscode --outfile=dist/workReport.e2e.cjs && node dist/workReport.e2e.cjs",
     "test:e2e:abort-stops-shell": "esbuild scripts/abortStopsShell.e2e.ts --bundle --platform=node --format=cjs --external:vscode --outfile=dist/abortStopsShell.e2e.cjs && node -r ./scripts/vscodeMock.cjs dist/abortStopsShell.e2e.cjs",
     "test:e2e:foundation": "esbuild scripts/foundation.e2e.ts --bundle --platform=node --format=cjs --external:vscode --external:@vscode/ripgrep --outfile=dist/foundation.e2e.cjs && node -r ./scripts/vscodeMock.cjs dist/foundation.e2e.cjs",

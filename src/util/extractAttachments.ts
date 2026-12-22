@@ -112,9 +112,10 @@ interface FileFilters {
 export const ATTACHMENT_FILE_FILTERS: FileFilters = {
   'All supported': [
     'png', 'jpg', 'jpeg', 'gif', 'webp', 'svg',
-    'pdf', 'docx', 'doc', 'md', 'markdown', 'txt', 'json', 'rst',
+    'pdf', 'docx', 'doc', 'md', 'markdown', 'txt', 'json', 'rst', 'bmp', 'ico',
   ],
-  'Images': ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg'],
+  // bmp/ico are attachable (kindForPath accepts them), so the dialog must list them too.
+  'Images': ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp', 'ico'],
   'Documents': ['pdf', 'docx', 'doc', 'md', 'markdown', 'txt', 'json', 'rst'],
 };
 
@@ -243,7 +244,10 @@ export async function extractPdfText(buf: Buffer): Promise<string> {
     diagLog('pdf.text', lastPdfError);
     return '';
   } finally {
-    await parser?.destroy?.().catch(() => { /* best-effort cleanup */ });
+    // try/catch, not `.catch()`: a SYNCHRONOUS throw from destroy() escaped this finally block,
+    // and a throw here replaces the '' return — breaking the documented "never throws" contract
+    // of extractPdfText (audit 2026-12-22).
+    try { await parser?.destroy?.(); } catch { /* best-effort cleanup */ }
   }
   });
 }
