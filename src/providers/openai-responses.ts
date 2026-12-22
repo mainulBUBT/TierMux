@@ -329,6 +329,29 @@ export class OpenAIResponsesProvider extends BaseProvider {
             if (typeof delta === 'string' && callIdByIndex.has(outputIndex)) {
               yield frame([{ index: 0, delta: { role: 'assistant', tool_calls: [{ index: outputIndex, function: { arguments: delta } }] }, finish_reason: null }]);
             }
+          } else if (evtType === 'response.function_call_arguments.done') {
+            // Some Responses servers report the arguments ONLY here (responsesWire.ts says the
+            // same). Ignoring it left the call with empty arguments — or never emitted at all when
+            // the item carries no name — so a tool step silently became a text-only answer
+            // (audit 2026-12-22).
+            const outputIndex = (evt.output_index as number | undefined) ?? 0;
+            const args = evt.arguments as string | undefined;
+            if (typeof args === 'string' && callIdByIndex.has(outputIndex)) {
+              yield frame([{ index: 0, delta: { role: 'assistant', tool_calls: [{ index: outputIndex, function: { arguments: args } }] }, finish_reason: null }]);
+            }
+          } else if (evtType === 'response.output_item.done') {
+            const item = evt.item as { type?: string; call_id?: string; name?: string; arguments?: string } | undefined;
+            const outputIndex = (evt.output_index as number | undefined) ?? 0;
+            if (item?.type === 'function_call' && item.call_id && item.name) {
+              const known = callIdByIndex.has(outputIndex);
+              callIdByIndex.set(outputIndex, item.call_id);
+              sawToolCall = true;
+              if (!known) {
+                yield frame([{ index: 0, delta: { role: 'assistant', tool_calls: [{ index: outputIndex, id: item.call_id, type: 'function', function: { name: item.name, arguments: item.arguments ?? '' } }] }, finish_reason: null }]);
+              } else if (typeof item.arguments === 'string' && item.arguments) {
+                yield frame([{ index: 0, delta: { role: 'assistant', tool_calls: [{ index: outputIndex, function: { arguments: item.arguments } }] }, finish_reason: null }]);
+              }
+            }
           } else if (evtType === 'response.reasoning_summary_text.delta' || evtType === 'response.reasoning.delta') {
             const delta = evt.delta as string | undefined;
             if (typeof delta === 'string') yield frame([{ index: 0, delta: { role: 'assistant', reasoning_content: delta }, finish_reason: null }]);

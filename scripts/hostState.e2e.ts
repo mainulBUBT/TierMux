@@ -114,7 +114,29 @@ console.log('\n— "Revert to here" leaves no per-turn state behind (B6) —');
     void p.handleRevertTo(s2, 'r2').then(() => {
       ok('a resume mode nothing in the transcript justifies is cleared', s2.resumeMode === undefined, String(s2.resumeMode));
       ok('and its todo list goes with it', s2.lastTodos === undefined);
-      explore(); // its own assertions chain into approvals()
+
+      // Compaction REPLACES history, so every stored historyLen points at an unrelated message.
+      // Left behind, "Revert to here" sliced at a stale index and removed the wrong turns
+      // (audit 2026-12-22).
+      const s3 = sess({
+        transcript: [
+          { role: 'user', text: 'first', requestId: 'r0', historyLen: 0 },
+          { role: 'assistant', text: 'done', requestId: 'r0' },
+          { role: 'user', text: 'second', requestId: 'r2', historyLen: 2 },
+        ],
+        // Post-condense shape: a summary + one real message. `2` is now meaningless.
+        history: [{ role: 'user', content: 'SUMMARY of earlier turns' }, { role: 'user', content: 'second' }],
+      });
+      p.sessions.set('s1', s3);
+      p.invalidateHistoryIndex(s3);
+      ok('compaction clears every stored history index', s3.transcript.every((t) => t.historyLen === undefined),
+        JSON.stringify(s3.transcript.map((t) => t.historyLen)));
+      void p.handleRevertTo(s3, 'r2').then(() => {
+        ok('a revert after compaction keeps the real turns, not the summary slice',
+          s3.history.some((m) => String(m.content).includes('first')) && !s3.history.some((m) => String(m.content).includes('SUMMARY')),
+          JSON.stringify(s3.history));
+        explore(); // its own assertions chain into approvals()
+      });
     });
   });
 }

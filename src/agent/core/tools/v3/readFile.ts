@@ -60,6 +60,13 @@ async function readOne(
   const start = offset && offset > 0 ? offset - 1 : 0;
   const count = limit && limit > 0 ? limit : DEFAULT_LINE_LIMIT;
   const slice = lines.slice(start, start + count);
+  // An offset past the end produced an EMPTY <file> block with no note at all — the paging marker
+  // below only fires when something was shown, so the model saw "the file is empty" for a file it
+  // had just been told has 600 lines (audit 2026-12-22).
+  if (slice.length === 0) {
+    return `[${path} has ${lines.length} line${lines.length === 1 ? '' : 's'} — offset ${offset ?? start + 1} `
+      + `is past the end. Read from offset=${lines.length} or lower.]`;
+  }
   // First page of a file that will not fit: lead with its symbol map (charged to the budget).
   const outline = start === 0 && lines.length > slice.length ? outlineHeader(path, text) : '';
   charBudget -= outline.length;

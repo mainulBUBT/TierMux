@@ -22,11 +22,33 @@ export function mcpToolName(server: string, tool: string): string {
   return `${full.slice(0, MAX_TOOL_NAME - 9)}_${hash}`;
 }
 
+/** A name that is already taken by a DIFFERENT server/tool pair. Distinct inputs sanitize to the
+ *  same string (`a.b` and `a_b`), and the later one silently overwrote the earlier entry — the tool
+ *  simply vanished from the model's list (audit 2026-12-22). Disambiguating with a content hash is
+ *  deterministic, so the name is stable across reconnects. */
+function disambiguate(fq: string, server: string, tool: string): string {
+  const hash = createHash('sha1').update(`${server}__${tool}`).digest('hex').slice(0, 6);
+  return `${fq.slice(0, MAX_TOOL_NAME - 7)}_${hash}`;
+}
+
+/** The model-facing name for one server tool, given what is already registered. */
+export function resolveToolName(
+  existing: ReadonlyMap<string, { server: string; tool: string }>,
+  server: string,
+  tool: string,
+): string {
+  const fq = mcpToolName(server, tool);
+  const taken = existing.get(fq);
+  return taken && (taken.server !== server || taken.tool !== tool) ? disambiguate(fq, server, tool) : fq;
+}
+
 export class McpManager {
   private clients = new Map<string, McpClient>();
   private toolMap = new Map<string, { server: string; tool: string }>(); // fq name -> ref
   private infos: McpServerInfo[] = [];
   private starting?: Promise<void>;
+  private restartRun?: Promise<void>;
+  private restartQueued = false;
 
   private readConfig(): Record<string, McpServerConfig> {
     const raw = vscode.workspace.getConfiguration('tiermux').get<Record<string, unknown>>('mcpServers', {}) ?? {};
@@ -53,11 +75,25 @@ export class McpManager {
    *  and an explicit caller used to run concurrently and append to the shared
    *  `infos`, which double-listed every server. */
   async reconnect(): Promise<void> {
-    const run = (this.starting ?? Promise.resolve())
-      .catch(() => { /* ignore a prior failure; we rebuild from scratch anyway */ })
-      .then(() => this.connectAll());
-    this.starting = run;
-    await run;
+    // One restart per burst. Saving a server writes `tiermux.mcpServers` AND reconnects
+    // explicitly, so the configuration watcher restarts every server a second time moments later
+    // — a full teardown/start of each stdio server (npx cold starts included) for nothing
+    // (audit 2026-12-22). Callers in the same window share a single run; the run loops so a
+    // request that arrives while it is starting is still served.
+    this.restartQueued = true;
+    if (this.restartRun) return this.restartRun;
+    this.restartRun = (async () => {
+      await new Promise((r) => setTimeout(r, 50));
+      while (this.restartQueued) {
+        this.restartQueued = false;
+        await (this.starting ?? Promise.resolve())
+          .catch(() => { /* ignore a prior failure; we rebuild from scratch anyway */ })
+          .then(() => this.connectAll());
+      }
+      this.restartRun = undefined;
+    })();
+    this.starting = this.restartRun;
+    return this.restartRun;
   }
 
   /** Drop one server's connection and tools, leaving the rest running. Removing
@@ -87,7 +123,7 @@ export class McpManager {
         clients.set(name, client);
         const toolNames: string[] = [];
         for (const t of client.tools) {
-          toolMap.set(mcpToolName(name, t.name), { server: name, tool: t.name });
+          toolMap.set(resolveToolName(toolMap, name, t.name), { server: name, tool: t.name });
           toolNames.push(t.name);
         }
         infos.push({ name, status: 'connected', toolCount: client.tools.length, tools: toolNames });

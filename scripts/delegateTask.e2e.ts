@@ -76,8 +76,12 @@ async function main(): Promise<void> {
     maxSteps: 1,
   }));
   ok('4a. step cap holds (maxSteps=1 → 1 step)', capped.stepsCount === 1, `steps=${capped.stepsCount}`);
-  ok('4b. capped run yields the no-notes fallback summary',
-    capped.summary.includes('without additional notes'), capped.summary.slice(0, 100));
+  // The fallback must NOT claim the work was done: it used to say "completed the investigation
+  // without additional notes", which the parent read as a finished, verified result
+  // (audit 2026-12-22).
+  ok('4b. capped run yields an honest no-findings fallback',
+    capped.summary.includes('returned no findings') && !/completed the investigation/i.test(capped.summary),
+    capped.summary.slice(0, 120));
 
   // ── 4c. The LAST step is tool-less and asks for the report ────────────────
   const wrapModel = createMockModel([

@@ -157,9 +157,15 @@ export function ensureFilesSection(summary: string, knownPaths: string[]): strin
   return [...lines.slice(0, start), FILES_HEADING, body, '', ...lines.slice(end)].join('\n').trimEnd() + '\n';
 }
 
-/** True when the conversation is long enough that condensing is worthwhile. */
+/** True when the conversation is long enough that condensing is worthwhile.
+ *
+ *  A MESSAGE count alone is not enough: three pasted logs are six messages and can sit far past
+ *  any model's budget, and the count gate refused to compact them — the sessions with the least
+ *  room to load a big file were the ones that could not be compacted at all (audit 2026-12-22).
+ *  The oversized-tail fold below handles the shape (no prefix needed). */
 export function shouldCondense(history: ChatMessage[]): boolean {
-  return history.length >= KEEP_TAIL + MIN_PREFIX;
+  if (history.length >= KEEP_TAIL + MIN_PREFIX) return true;
+  return history.length >= 4 && estimateMessagesTokens(history) > TAIL_MAX_TOKENS;
 }
 
 /** Condense `history` into `[summary, ...recentTail]`, splitting on a 'user' boundary so the
@@ -194,10 +200,13 @@ export async function condenseHistory(
   // Walk BACKWARD to the nearest user boundary. Scanning forward ran off the end on tool-heavy
   // sessions (the last KEEP_TAIL messages all assistant/tool), so the largest contexts could
   // never compact. Backward only ever makes the tail LONGER than requested.
-  let tailStart = history.length - KEEP_TAIL;
+  // Clamped: a history SHORTER than KEEP_TAIL is all tail. Left negative, every such history
+  // returned null here — the paste-heavy short session the token gate above now admits
+  // (audit 2026-12-22). The fold below then folds the whole thing into the summary.
+  let tailStart = Math.max(0, history.length - KEEP_TAIL);
   while (tailStart > 0 && history[tailStart].role !== 'user') tailStart--;
-  // No user turn at all before the tail (degenerate) — nothing safe to split on.
-  if (tailStart < 0 || history[tailStart].role !== 'user') return null;
+  // No user turn to split on (degenerate) — nothing safe to summarize.
+  if (history[tailStart]?.role !== 'user') return null;
   let prefix = history.slice(0, tailStart);
   let tail = recapTailToolResults(history.slice(tailStart));
   // Oversized tail (one tool-heavy turn): fold it into the summary too. The tail becomes the
@@ -208,9 +217,17 @@ export async function condenseHistory(
     const last = history[history.length - 1];
     const closing = last.role === 'assistant' && !last.tool_calls?.length
       && typeof last.content === 'string' && last.content.trim() ? [last] : [];
+    // Keep the NEWEST user message, not `tailStart`'s (older) ask. Condensation also runs
+    // pre-send, right after the user's new turn was pushed: the last message is then their
+    // request, `closing` is empty, and keeping `history[tailStart]` left the model answering the
+    // PREVIOUS turn while the new request survived only inside the summary (audit 2026-12-22).
+    let askIdx = history.length - 1 - closing.length;
+    while (askIdx > 0 && history[askIdx].role !== 'user') askIdx--;
+    // Only the KEPT message changes: the fold still swallows the tool-heavy middle into the
+    // summary (that is what makes a turn that starts as one mega-turn compactable at all).
     prefix = history.slice(0, history.length - closing.length);
-    tail = [history[tailStart], ...closing];
-    diagLog('condense.fold', `tail of ${history.length - tailStart} message(s) folded into the summary; kept the user message${closing.length ? ' + closing reply' : ''}`);
+    tail = [history[askIdx], ...closing];
+    diagLog('condense.fold', `tail of ${history.length - askIdx} message(s) folded into the summary; kept the newest user message${closing.length ? ' + closing reply' : ''}`);
   }
   if (prefix.length < 3) return null;
 

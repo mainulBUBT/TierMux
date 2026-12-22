@@ -43,6 +43,10 @@ function reindentTo(matched: string, search: string, replace: string): string {
  *  LENGTH as well as the offset, because the whitespace-tolerant fallback can match a span
  *  whose length differs from `search.length`. */
 function locateUnique(text: string, search: string): { idx: number; len: number } | { error: string } {
+  // indexOf('') === 0 and indexOf('', k + 1) === k + 1 forever, so an empty search spun the
+  // occurrence walk below until the heap died and took the extension host with it (audit
+  // 2026-12-22). Nothing to find, nothing to apply.
+  if (!search) return { error: 'Search text is empty — nothing to find.' };
   const idx = text.indexOf(search);
   if (idx !== -1) {
     if (text.indexOf(search, idx + 1) !== -1) {
@@ -77,36 +81,45 @@ function foldPunct(s: string): string {
  *  relaxes ONLY leading/trailing whitespace per line; blank pattern edge-lines are dropped; the
  *  match must still be UNIQUE. Offsets address the ORIGINAL text (never a normalised copy) so
  *  the returned index is never off by one byte per CRLF. */
-function locateFlexible(text: string, search: string): { idx: number; len: number } | { error: string } {
+/** The search split into trim-insensitive pattern lines, blank edges dropped. */
+function patternLines(search: string): string[] {
   const pattern = search.split('\n').map((l) => l.trim());
   let a = 0;
   let b = pattern.length;
   while (a < b && pattern[a] === '') a++;
   while (b > a && pattern[b - 1] === '') b--;
-  const pat = pattern.slice(a, b);
-  const lines = text.split('\n');
-  if (pat.length === 0) return { error: 'Search text is empty — nothing to find.' };
+  return pattern.slice(a, b);
+}
 
+/** Every line-aligned occurrence of `pat` in `text`, addressed in the ORIGINAL text. */
+function scanLines(text: string, pat: string[], key: (l: string) => string): Array<{ idx: number; len: number; line: number }> {
+  const lines = text.split('\n');
   const offsets: number[] = [];
   let acc = 0;
   for (const line of lines) { offsets.push(acc); acc += line.length + 1; }
-
-  const scan = (key: (l: string) => string): Array<{ idx: number; len: number; line: number }> => {
-    const want = pat.map(key);
-    const hits: Array<{ idx: number; len: number; line: number }> = [];
-    for (let i = 0; i + pat.length <= lines.length; i++) {
-      let hit = true;
-      for (let j = 0; j < pat.length; j++) {
-        if (key(lines[i + j]) !== want[j]) { hit = false; break; }
-      }
-      if (!hit) continue;
-      const last = i + pat.length - 1;
-      // A CRLF line's '\r' is not part of the match: the replacement must not swallow it.
-      const lastLen = lines[last].endsWith('\r') ? lines[last].length - 1 : lines[last].length;
-      hits.push({ idx: offsets[i], len: offsets[last] + lastLen - offsets[i], line: i + 1 });
+  const want = pat.map(key);
+  const hits: Array<{ idx: number; len: number; line: number }> = [];
+  for (let i = 0; i + pat.length <= lines.length; i++) {
+    let hit = true;
+    for (let j = 0; j < pat.length; j++) {
+      if (key(lines[i + j]) !== want[j]) { hit = false; break; }
     }
-    return hits;
-  };
+    if (!hit) continue;
+    const last = i + pat.length - 1;
+    // A CRLF line's '\r' is not part of the match: the replacement must not swallow it.
+    const lastLen = lines[last].endsWith('\r') ? lines[last].length - 1 : lines[last].length;
+    hits.push({ idx: offsets[i], len: offsets[last] + lastLen - offsets[i], line: i + 1 });
+  }
+  return hits;
+}
+
+function locateFlexible(text: string, search: string): { idx: number; len: number } | { error: string } {
+  const pat = patternLines(search);
+  const lines = text.split('\n');
+  if (pat.length === 0) return { error: 'Search text is empty — nothing to find.' };
+
+  const scan = (key: (l: string) => string): Array<{ idx: number; len: number; line: number }> =>
+    scanLines(text, pat, key);
   let found = scan((l) => l.trim());
   // Smart quotes, dashes and odd spaces: a model retyping `it’s — done` writes `it's - done`
   // (or the reverse). Matching only — the file keeps its own characters outside the replaced span.
@@ -114,6 +127,24 @@ function locateFlexible(text: string, search: string): { idx: number; len: numbe
   if (found.length === 1) return found[0];
   if (found.length > 1) return { error: ambiguousError(found.map((f) => f.line)) };
   return { error: notFoundError(lines, pat) };
+}
+
+/** Every occurrence a `replaceAll` hunk should rewrite: the byte-exact ones when the search
+ *  matches literally, otherwise the line-aligned whitespace-tolerant ones. The exact-only
+ *  version meant a multi-line search written with LF in a CRLF file never matched, so the model
+ *  was told to "set replaceAll: true" — the flag it had already set (audit 2026-12-22). */
+function locateAll(text: string, search: string): Array<{ idx: number; len: number }> | { error: string } {
+  if (!search) return { error: 'Search text is empty — nothing to find.' };
+  const exact: Array<{ idx: number; len: number }> = [];
+  for (let at = text.indexOf(search); at !== -1; at = text.indexOf(search, at + search.length)) {
+    exact.push({ idx: at, len: search.length });
+  }
+  if (exact.length) return exact;
+  const pat = patternLines(search);
+  if (pat.length === 0) return { error: 'Search text is empty — nothing to find.' };
+  const trimmed = scanLines(text, pat, (l) => l.trim());
+  if (trimmed.length) return trimmed;
+  return scanLines(text, pat, (l) => foldPunct(l.trim()));
 }
 
 /** Non-unique match: name the LINES. "Add more context" is only actionable once the model can
@@ -250,10 +281,18 @@ function withEol(replace: string, crlf: boolean): string {
  *  `replaceAll` changes every EXACT occurrence (a rename); with none it falls back to the
  *  single-match tiers. */
 export function applyHunk(text: string, search: string, replace: string, replaceAll = false): { text: string } | { error: string } {
+  if (!search) return { error: 'Search text is empty — nothing to find.' };
   const crlf = isCrlfFile(text);
-  if (replaceAll && search) {
-    const parts = text.split(search);
-    if (parts.length > 1) return { text: parts.join(withEol(replace, crlf)) };
+  if (replaceAll) {
+    const all = locateAll(text, search);
+    if (!('error' in all) && all.length) {
+      // Right to left so earlier offsets stay valid.
+      let out = text;
+      for (const h of [...all].sort((x, y) => y.idx - x.idx)) {
+        out = out.slice(0, h.idx) + withEol(reindentTo(out.slice(h.idx, h.idx + h.len), search, replace), crlf) + out.slice(h.idx + h.len);
+      }
+      return { text: out };
+    }
   }
   let located = locateUnique(text, search);
   if ('error' in located) {
@@ -273,7 +312,7 @@ export function applyHunk(text: string, search: string, replace: string, replace
     if (replace.trim().length >= 8 && replace.trim() !== search.trim()) {
       const there = locateUnique(text, replace);
       if (!('error' in there)) {
-        return { error: `Search text not found, but your replacement text is already in the file at line ${lineOf(text, there.idx)} — this change looks already applied. Do not re-send it.` };
+        return { error: `Search text not found, and your replacement text already appears in the file at line ${lineOf(text, there.idx)} — this edit MAY already be applied. Check that line before re-sending; if the change you intended is missing, re-read the file first.` };
       }
     }
     return { error: located.error };

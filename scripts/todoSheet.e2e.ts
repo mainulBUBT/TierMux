@@ -100,6 +100,42 @@ async function main(): Promise<void> {
   todoSheet.update(null);
   assert(bar.classList.contains('hidden') && status.textContent === '',
     'clearing TODO state hides the bar and clears the live announcement');
+  // Audit 2026-12-22: the AUTO_CLEAR timer hid the bar without telling the host, so the next
+  // busy:false (or a session switch) re-rendered the already-cleared checklist above the composer.
+  {
+    let dismissals = 0;
+    const auto = createTodoSheet({ onDismiss: () => dismissals++ });
+    document.body.appendChild(auto.root);
+    auto.update({
+      title: 'Tasks', running: false, finished: true,
+      steps: [{ text: 'Ship it', status: 'done' as const }],
+    });
+    await new Promise((r) => setTimeout(r, 6_500));
+    assert(auto.root.querySelector('.tm-todobar')!.classList.contains('hidden'), 'the auto-cleared bar is hidden');
+    assert(dismissals === 1, 'auto-clear tells the host to drop its state too (not just the bar)');
+    auto.update({
+      title: 'Tasks', running: false, finished: true,
+      steps: [{ text: 'Ship it', status: 'done' as const }],
+    });
+    assert(dismissals === 1, 'and the host is not asked twice for the same clear');
+  }
+
+  // A clear that arrives while the sheet is OPEN must reset the open state, or openSheet() early
+  // returns forever and the bar looks dead.
+  {
+    const flip = createTodoSheet();
+    document.body.appendChild(flip.root);
+    const state = { title: 'Tasks', running: true, steps: [{ text: 'One', status: 'active' as const }] };
+    const flipBar = flip.root.querySelector<HTMLButtonElement>('.tm-todobar')!;
+    flip.update(state);
+    flipBar.click(); // open
+    flip.update(null); // session switch / revert / aborted run
+    flip.update(state);
+    flipBar.click(); // must open the sheet, not be swallowed
+    assert(flip.root.querySelector('.tm-todosheet')!.classList.contains('hidden') === false,
+      'after a clear-while-open, the next click opens the sheet again');
+  }
+
   console.log(`Passed ${passed} TODO sheet checks.`);
 }
 

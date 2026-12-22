@@ -698,14 +698,20 @@ export async function runTurn(_router: unknown, opts: AgentOpts): Promise<AgentR
         if (cancelledSteer.length) {
           const counts = new Map<string, number>();
           for (const t of cancelledSteer) counts.set(t, (counts.get(t) ?? 0) + 1);
+          let pending = cancelledSteer.length;
           cancelledSteer.length = 0;
+          // NEWEST first. The forward filter decremented the count on the FIRST message with the
+          // same text, so a user who sent the identical steer twice lost the copy the model had
+          // already acted on and kept the pulled-back one — the question vanished from the
+          // transcript the model sees (audit 2026-12-22).
           const before = baseMessages.length;
-          baseMessages = baseMessages.filter((m) => {
-            const tx = userMsgText(m);
+          const drop = new Set<number>();
+          for (let i = baseMessages.length - 1; i >= 0 && pending > 0; i--) {
+            const tx = userMsgText(baseMessages[i]);
             const n = tx !== undefined ? counts.get(tx) ?? 0 : 0;
-            if (n > 0) { counts.set(tx as string, n - 1); return false; }
-            return true;
-          });
+            if (n > 0) { counts.set(tx as string, n - 1); drop.add(i); pending--; }
+          }
+          if (drop.size) baseMessages = baseMessages.filter((_, i) => !drop.has(i));
           filteredSteer = baseMessages.length !== before;
         }
         return {

@@ -197,6 +197,28 @@ async function main(): Promise<void> {
     check('read-only context refuses it earlier', isErr(r2) && /read-only/.test(r2.error), String(r2));
   });
 
+  // ── A dead registry refuses new spawns; finished tasks are evicted ──────────
+  await (async () => {
+    const doomed = new BackgroundTaskRegistry();
+    const before = doomed.start('sleep 30', { cwd: os.tmpdir() });
+    check('a live registry starts a task', !isErr(before) && !!before.task, isErr(before) ? before.error : 'no task');
+    doomed.killAll();
+    // The tool closures of a deleted session still hold THIS object: spawning through it is
+    // exactly the orphan process killSessionTasks exists to prevent (audit 2026-12-22).
+    const after = doomed.start('sleep 30', { cwd: os.tmpdir() });
+    check('a killed registry refuses to revive', isErr(after) && /were stopped/.test(after.error), isErr(after) ? after.error : 'spawned anyway');
+
+    // Eviction: a session that ran hundreds of builds kept every 64KB ring buffer forever.
+    const churn = new BackgroundTaskRegistry();
+    for (let i = 0; i < 24; i++) {
+      const r = churn.start('true', { cwd: os.tmpdir() });
+      const t = (r as { task?: { id: string; child?: { on: unknown } } }).task;
+      if (t?.child) await new Promise<void>((done) => (t.child as unknown as { once: (e: string, f: () => void) => void }).once('close', () => done()));
+    }
+    check('finished tasks are evicted, not kept forever', churn.list().length <= 20, `${churn.list().length} kept`);
+    churn.killAll();
+  })();
+
   console.log(failures === 0 ? '\nALL PASS' : `\n${failures} FAILURE(S)`);
   process.exit(failures === 0 ? 0 : 1);
 }

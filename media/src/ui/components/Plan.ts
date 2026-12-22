@@ -105,7 +105,7 @@ function addEditableStep(host: HTMLElement, text: string, focus: boolean): HTMLE
   label.addEventListener('keydown', (e: Event) => {
     const ev = e as KeyboardEvent;
     if (ev.key === 'Enter') { ev.preventDefault(); addEditableStep(host, '', true); }
-    else if (ev.key === 'Backspace' && !(label.textContent || '').length && host.querySelectorAll('.tm-plan-step').length > 1) {
+    else if (ev.key === 'Backspace' && !(label.textContent || '').length && canRemoveStep(host)) {
       ev.preventDefault();
       const prev = row.previousElementSibling as HTMLElement | null;
       row.remove();
@@ -122,7 +122,7 @@ function addEditableStep(host: HTMLElement, text: string, focus: boolean): HTMLE
   });
   const del = el('span', { class: 'tm-plan-step-del', title: 'Remove' }, '×');
   del.addEventListener('click', () => {
-    if (host.querySelectorAll('.tm-plan-step').length > 1) row.remove();
+    if (canRemoveStep(host)) row.remove();
   });
   row.append(num, label, reject, del);
   const addBtn = host.querySelector('.tm-plan-step-add');
@@ -133,13 +133,26 @@ function addEditableStep(host: HTMLElement, text: string, focus: boolean): HTMLE
 
 /** Re-serialize the (possibly edited) rows into a numbered list the host can parse. Rejected
  *  rows are dropped here, not on click, so a step can be un-rejected right up until Build/Discuss. */
-function collectSteps(host: HTMLElement): string {
+/** The step texts the card would send: non-rejected rows that still carry text. */
+function stepTexts(host: HTMLElement): string[] {
   const out: string[] = [];
   host.querySelectorAll('.tm-plan-step').forEach(row => {
     if (row.classList.contains('rejected')) return;
     const t = (row.querySelector('.tm-plan-step-text')?.textContent || '').trim();
     if (t) out.push(t);
   });
+  return out;
+}
+
+/** Can one more row go? The "+ Add step" row carries `tm-plan-step` too, so counting that class
+ *  said 2 with a single real step and let the last step be deleted — straight into an empty plan
+ *  the Execute button then sent (audit 2026-12-22). Count the editable text rows instead. */
+function canRemoveStep(host: HTMLElement): boolean {
+  return host.querySelectorAll('.tm-plan-step-text').length > 1;
+}
+
+function collectSteps(host: HTMLElement): string {
+  const out = stepTexts(host);
   const steps = out.map((s, i) => `${i + 1}. ${s}`).join('\n');
   // The header block rides back out with the steps: this string IS what gets saved to the plan
   // file and re-parsed (planStructurer.renderPlanMarkdown), so dropping it here would silently
@@ -292,20 +305,26 @@ function createActions(host: HTMLElement, opts: PlanOptions): HTMLElement {
   // Every step can now be individually rejected — guard against silently sending an empty plan
   // (e.g. every step got rejected/deleted) instead of quietly saving a plan with nothing in it.
   const warnEmpty = () => {
-    if (host.querySelector('.tm-plan-empty-warning')) return;
+    // The note is inserted as `host`'s SIBLING, so looking for it inside `host` never matched and
+    // rapid clicks stacked identical notices (audit 2026-12-22).
+    const sib = host.nextElementSibling as HTMLElement | null;
+    if (sib && sib.classList?.contains('tm-plan-empty-warning')) return;
     const note = el('div', { class: 'tm-plan-empty-warning' }, 'No steps left — restore or add one before saving.');
     host.insertAdjacentElement('afterend', note);
     setTimeout(() => note.remove(), 3000);
   };
+  // The guard tests the STEPS, not the serialized string: collectSteps() prefixes `Reading: …`,
+  // so `steps.trim()` was never empty and a card with every step rejected/deleted went straight to
+  // Execute — an unintended agent turn (or a junk plan file from Save) (audit 2026-12-22).
   execute.addEventListener('click', () => {
     const steps = collectSteps(host);
-    if (!steps.trim()) { warnEmpty(); return; }
+    if (!stepTexts(host).length) { warnEmpty(); return; }
     actions.remove();
     opts.onExecute?.(steps);
   });
   build.addEventListener('click', () => {
     const steps = collectSteps(host);
-    if (!steps.trim()) { warnEmpty(); return; }
+    if (!stepTexts(host).length) { warnEmpty(); return; }
     actions.remove();
     opts.onApprove?.(steps);
   });

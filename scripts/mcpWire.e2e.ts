@@ -2,7 +2,7 @@
  * is rejected with a 400 that kills the WHOLE request, so names are capped with a stable hash;
  * a server's own instructions reach the prompt; both transports are time-bounded.
  * Run: npm run test:e2e:mcp-wire */
-import { mcpToolName } from '../src/mcp/mcpManager';
+import { mcpToolName, resolveToolName } from '../src/mcp/mcpManager';
 import { DEFAULT_REQUEST_TIMEOUT_MS } from '../src/mcp/mcpClient';
 import { composeSystemPrompt } from '../src/context/system';
 
@@ -32,6 +32,21 @@ async function main() {
 
     const huge = mcpToolName('x'.repeat(200), 'y'.repeat(200));
     ok('8. a pathological pair still fits and is legal', huge.length === 64 && VALID.test(huge), `${huge.length}`);
+  }
+
+  console.log('— two servers that sanitize alike do not swallow each other —');
+  {
+    // `a.b` and `a_b` both sanitize to `a_b`; the later registration overwrote the earlier one in
+    // the toolMap, so that tool silently vanished from the model's list (audit 2026-12-22).
+    const taken = new Map<string, { server: string; tool: string }>();
+    const first = resolveToolName(taken, 'a.b', 'search');
+    taken.set(first, { server: 'a.b', tool: 'search' });
+    const second = resolveToolName(taken, 'a_b', 'search');
+    ok('20. the second server gets its own name', second !== first, `${first} / ${second}`);
+    ok('21. …which is still legal and inside the limit', VALID.test(second) && second.length <= 64, second);
+    ok('22. …and stable when re-resolved', resolveToolName(taken, 'a_b', 'search') === second, second);
+    ok('23. the same server re-registering keeps its name',
+      resolveToolName(taken, 'a.b', 'search') === first, first);
   }
 
   console.log('— a server\'s own instructions reach the model —');

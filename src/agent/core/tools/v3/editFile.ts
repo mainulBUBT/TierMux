@@ -9,6 +9,7 @@ import { resolveWorkspacePath } from '../resolvePath';
 import { withPathLock } from '../pathLock';
 import type { ToolsetBindings } from './index';
 import { applyHunk, changedRegion } from './editMatch';
+import { decodeTextFile, encodeTextFile } from './textBytes';
 import { fileNotFoundMessage } from './pathSuggest';
 import { syntaxNote } from '../workspace/syntaxCheck';
 import {
@@ -71,8 +72,17 @@ export function createEditFileTool(bindings: ToolsetBindings = {}) {
         const uri = resolveWorkspacePath(path);
         const done = await withPathLock(uri, async (): Promise<{ error: string } | { before: Set<string>; region: string }> => {
           let text: string;
+          let bom = false;
           try {
-            text = new TextDecoder().decode(await vscode.workspace.fs.readFile(uri));
+            const bytes = await vscode.workspace.fs.readFile(uri);
+            const decoded = decodeTextFile(bytes);
+            if ('error' in decoded) {
+              // Rewriting the whole file from a lossy decode would corrupt every byte the hunk
+              // does not touch, and report it as a success. Refuse instead (audit 2026-12-22).
+              return { error: `${path} cannot be edited safely: ${decoded.error}. editFile rewrites the whole file as UTF-8, so the change would destroy its other bytes. Convert it to UTF-8 first (or edit it outside the agent).` };
+            }
+            text = decoded.text;
+            bom = decoded.bom;
           } catch {
             return { error: await fileNotFoundMessage(path, uri) };
           }
@@ -97,7 +107,7 @@ export function createEditFileTool(bindings: ToolsetBindings = {}) {
           }
 
           if (text === original) return { error: 'The edit changes nothing — search and replace produce the same file. Nothing was written.' };
-          await vscode.workspace.fs.writeFile(uri, new TextEncoder().encode(text));
+          await vscode.workspace.fs.writeFile(uri, encodeTextFile(text, bom));
           return { before, region: changedRegion(original, text) };
         });
         if ('error' in done) return done;

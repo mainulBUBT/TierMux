@@ -2134,6 +2134,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       }
       const after = condensableTokens(r.messages);
       s.history = r.messages;
+      this.invalidateHistoryIndex(s);
       this.persist(s.id);
       void this.learnFromCompaction(r.corrections);
       // Name whichever bound ACTUALLY fired. The notice used to always blame the model's
@@ -2152,6 +2153,15 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     } catch {
       // Best-effort: a failed auto-condense must never block or fail the user's turn.
     }
+  }
+
+  /** Compaction REPLACES history (summary + verbatim tail), so every transcript entry's
+   *  `historyLen` now points at an unrelated message. Left in place, "Revert to this point"
+   *  sliced at a stale index and threw away the WRONG turns (audit 2026-12-22). Unset indices
+   *  make revert fall back to rebuilding history from the transcript, which is what it does
+   *  for a message that never landed in history (see line 1299). */
+  private invalidateHistoryIndex(s: Session): void {
+    for (const t of s.transcript) if (t.historyLen !== undefined) t.historyLen = undefined;
   }
 
   private async handleCompact(s: Session): Promise<void> {
@@ -2181,6 +2191,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       const priorMessages = s.history.length;
       const priorTokens = estimateMessagesTokens(s.history);
       s.history = r.messages;
+      this.invalidateHistoryIndex(s);
       const afterTokens = estimateMessagesTokens(s.history);
       this.persist(s.id);
       void this.learnFromCompaction(r.corrections);

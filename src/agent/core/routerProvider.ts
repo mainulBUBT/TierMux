@@ -934,6 +934,11 @@ function createPickerProvider(providerOpts: RouterProviderOptions): LanguageMode
             temperature: options.temperature,
             max_tokens: options.maxOutputTokens,
             tools,
+            // `toolChoice` used to stop at toRouterToolChoice()'s definition: the field was never
+            // mapped into the adapter options, so `tool_choice` never reached ANY wire and the
+            // engine's forced step (toolChoice:'required' on the plan-gap continuation) could not be
+            // forced on any provider (audit 2026-12-22).
+            tool_choice: toRouterToolChoice(options.toolChoice),
             parallel_tool_calls: true,
             reasoningEffort: effortForCandidate(c, providerOpts.effort),
             sessionId: providerOpts.sessionId,
@@ -1113,6 +1118,7 @@ function createPickerProvider(providerOpts: RouterProviderOptions): LanguageMode
             temperature: options.temperature,
             max_tokens: options.maxOutputTokens,
             tools,
+            tool_choice: toRouterToolChoice(options.toolChoice),
             parallel_tool_calls: true,
             reasoningEffort: effortForCandidate(c, providerOpts.effort),
             sessionId: providerOpts.sessionId,
@@ -1366,6 +1372,7 @@ function createPickerProvider(providerOpts: RouterProviderOptions): LanguageMode
                   temperature: options.temperature,
                   max_tokens: options.maxOutputTokens,
                   tools,
+                  tool_choice: toRouterToolChoice(options.toolChoice),
                   parallel_tool_calls: true,
                   reasoningEffort: effortForCandidate(c, providerOpts.effort),
                   sessionId: providerOpts.sessionId,

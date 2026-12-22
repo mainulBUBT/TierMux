@@ -63,6 +63,17 @@ export function resolvePolicy(
     return Promise.resolve({ type: 'denied', reason: `tool "${call.toolName}" is in the alwaysDeny list` });
   }
 
+  // `commandApproval: "never"` = "disable terminal command execution entirely". Hoisted ABOVE the
+  // plan/ask/alwaysAllow shortcuts: those approved runCommand before this was read, so the one
+  // setting that switches the shell OFF still ran commands — including read-only ones that echo
+  // file contents into the transcript (audit 2026-12-22).
+  if (config.shellDisabled === true && call.toolName === 'runCommand') {
+    return Promise.resolve({
+      type: 'denied',
+      reason: 'terminal command execution is disabled (tiermux.agent.commandApproval = "never")',
+    });
+  }
+
   // §12 Plan-mode profile: read-only work is free, shell ASKS (git/ls are legitimately
   // useful while planning), every mutation is hard-denied — alwaysAllow does NOT unlock
   // mutation here, so an approved plan never doubles as a blanket edit approval.
@@ -122,16 +133,6 @@ export function resolvePolicy(
   }
   if (READ_ONLY_TOOLS.has(call.toolName)) {
     return Promise.resolve({ type: 'approved' });
-  }
-  // `commandApproval: 'never'` = "disable terminal command execution entirely". Until
-  // 2026-09-05 policyFromSettings folded it into full-auto, so the one setting that switches the
-  // shell OFF auto-approved every command. `shellDisabled` keeps the "don't ask" half and
-  // restores the "don't run" half.
-  if (config.shellDisabled === true && call.toolName === 'runCommand') {
-    return Promise.resolve({
-      type: 'denied',
-      reason: 'terminal command execution is disabled (tiermux.agent.commandApproval = "never")',
-    });
   }
   if (config.mode === 'full-auto') {
     // "Don't ask" stops short of a dangerous command — the host's rule since 2026-07-26, which this

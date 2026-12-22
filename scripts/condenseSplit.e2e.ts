@@ -4,6 +4,7 @@
  * evicting the task. Scanning BACKWARD finds a boundary while keeping the verbatim tail on a
  * `user` turn, so nothing is orphaned. Run: npm run test:e2e:condense-split */
 import { condenseHistory, shouldCondense, capForHistory, condensableTokens } from '../src/agent/condense';
+import { estimateMessagesTokens } from '../src/agent/budget';
 import { __setRouteOnceForTests } from '../src/agent/core/routeOnce';
 import type { ChatMessage } from '../src/shared/types';
 
@@ -62,6 +63,32 @@ async function main(): Promise<void> {
   ok('plain chat still compacts (no regression)', chat !== null);
   if (chat) {
     ok('plain chat tail also starts on a user turn', chat.messages[1]?.role === 'user');
+  }
+
+  // Pre-send condensation: the host pushes the user's new turn, then condenses. The oversized
+  // tail fold used to keep `history[tailStart]` — the PREVIOUS turn's ask — so the request the
+  // user had just typed survived only inside the summary and the model answered the wrong turn
+  // (audit 2026-12-22).
+  // The tail has to be OVER the fold threshold (8k tokens) for the fold path to run at all — the
+  // live repro was a pasted 40k-char log in the user's own message.
+  const newestRequest = `THE NEWEST REQUEST: rename getCwd to currentDir everywhere\n${'P'.repeat(40_000)}`;
+  const preSend: ChatMessage[] = [];
+  for (let i = 0; i < 9; i++) {
+    preSend.push({ role: 'user', content: `earlier question ${i}` });
+    preSend.push({ role: 'assistant', content: `earlier answer ${i}` });
+  }
+  preSend.push({ role: 'user', content: newestRequest });
+  const pre = (scriptSummary('PRESEND SUMMARY'), await condenseHistory(preSend));
+  ok('a pre-send condense happens at all', pre !== null);
+  if (pre) {
+    ok('the request the user just typed is kept VERBATIM in the tail',
+      pre.messages.some((m) => m.role === 'user' && String(m.content).includes(newestRequest)),
+      JSON.stringify(pre.messages.map((m) => `${m.role}:${String(m.content).slice(0, 24)}`)));
+    ok('and it ends the message list verbatim, not only inside the summary',
+      String(pre.messages[pre.messages.length - 1]?.content ?? '').includes(newestRequest),
+      String(pre.messages[pre.messages.length - 1]?.content ?? '').slice(0, 60));
+    ok('an older ask is never the message that closes the tail',
+      !/earlier question 8/.test(String(pre.messages[pre.messages.length - 1]?.content ?? '')));
   }
 
   const tooShort = (scriptSummary('X'), await condenseHistory(plainChat.slice(0, 4)));
@@ -194,6 +221,31 @@ async function main(): Promise<void> {
     const convo: ChatMessage[] = [{ role: 'user', content: 'q' }, { role: 'assistant', content: 'a' }];
     ok('condense judges the conversation, not 20k of file content it can re-read',
       condensableTokens([...convo, work[1]]) < condensableTokens(convo) + 1_000, `${condensableTokens([...convo, work[1]])} vs ${condensableTokens(convo)}`);
+  }
+
+  console.log('\n— A short history that is huge in TOKENS still compacts —');
+  {
+    // Six messages, three pasted logs: nowhere near KEEP_TAIL+MIN_PREFIX, but far past any
+    // working budget. The count gate refused, so the sessions with the least room left could not
+    // be compacted at all (audit 2026-12-22).
+    const pastes: ChatMessage[] = [
+      { role: 'user', content: 'look at these logs' },
+      { role: 'assistant', content: 'ok' },
+      { role: 'user', content: 'P'.repeat(60_000) },
+      { role: 'assistant', content: 'noted' },
+      { role: 'user', content: 'what broke?' },
+      { role: 'assistant', content: 'the gateway timed out' },
+    ];
+    ok('shouldCondense accepts a short but oversized history', shouldCondense(pastes), `${estimateMessagesTokens(pastes)} tokens`);
+    ok('a small chat is still left alone', !shouldCondense([
+      { role: 'user', content: 'hi' }, { role: 'assistant', content: 'hello' },
+    ]));
+    scriptSummary('## Goal\nsurvive the pastes');
+    const r = await condenseHistory(pastes);
+    ok('and it really condenses (no null from the tail split)', !!r && r.messages.length < pastes.length,
+      r ? `${r.messages.length} messages` : 'null');
+    ok('the newest user message survives verbatim', !!r && r.messages.some((m) => m.role === 'user' && m.content === 'what broke?'),
+      r ? JSON.stringify(r.messages.map((m) => m.role)) : 'null');
   }
 
   console.log(bad === 0 ? '\nALL PASS' : `\n${bad} FAILED`);

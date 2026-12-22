@@ -105,6 +105,10 @@ export class McpStdioClient {
       cwd: this.cfg.cwd,
       stdio: ['pipe', 'pipe', 'pipe'],
       shell: process.platform === 'win32', // resolve .cmd shims (npx) on Windows
+      // Own process group so dispose() can take the WHOLE tree: `npx server-x` is a wrapper whose
+      // real server is a grandchild, and killing only the wrapper left a node process holding the
+      // port / the API key alive after the user removed the server (audit 2026-12-22).
+      detached: process.platform !== 'win32',
     });
     this.alive = true;
     this.proc.stdout?.setEncoding('utf8');
@@ -177,7 +181,17 @@ export class McpStdioClient {
 
   dispose(): void {
     this.alive = false;
-    try { this.proc?.kill(); } catch { /* already gone */ }
+    const proc = this.proc;
+    if (!proc) return;
+    this.proc = undefined;
+    // Detached on POSIX, so -pid is the group: SIGTERM the tree, then SIGKILL it.
+    try {
+      const pgid = process.platform !== 'win32' && typeof proc.pid === 'number' && proc.pid > 0 ? -proc.pid : undefined;
+      if (pgid) process.kill(pgid, 'SIGTERM'); else proc.kill('SIGTERM');
+      setTimeout(() => {
+        try { if (pgid) process.kill(pgid, 'SIGKILL'); else proc.kill('SIGKILL'); } catch { /* already gone */ }
+      }, 400).unref?.();
+    } catch { /* already gone */ }
   }
 }
 

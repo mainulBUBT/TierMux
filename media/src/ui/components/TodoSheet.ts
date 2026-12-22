@@ -101,7 +101,11 @@ export function createTodoSheet(opts: TodoSheetOptions = {}): {
       autoClearTimer = undefined;
       // Never yank the list out from under an open sheet — finish the read, then clear on close.
       if (openState) { clearAfterClose = true; return; }
+      // Same notification as the × button: the bar is "leftover scaffolding, not status", so the
+      // HOST's per-session state has to go too — otherwise the next busy:false (or a session
+      // switch) re-rendered the already-cleared checklist above the composer (audit 2026-12-22).
       clearBar();
+      opts.onDismiss?.();
     }, AUTO_CLEAR_MS);
   };
 
@@ -145,7 +149,20 @@ export function createTodoSheet(opts: TodoSheetOptions = {}): {
   root.append(bar, sheet, announcement);
 
   const render = (): void => {
-    if (!current) { bar.classList.add('hidden'); sheet.classList.add('hidden'); return; }
+    if (!current) {
+      bar.classList.add('hidden');
+      sheet.classList.add('hidden');
+      // Reset the OPEN state as well. Leaving it true kept the chevron on ▾ and the outside-click
+      // listener attached, and openSheet() then early-returned forever — the bar looked dead until
+      // a second click (audit 2026-12-22).
+      if (openState) {
+        openState = false;
+        bar.setAttribute('aria-expanded', 'false');
+        document.removeEventListener('mousedown', closeOnOutside);
+      }
+      clearAfterClose = false;
+      return;
+    }
     const { steps } = current;
     const done = steps.filter(s => s.status === 'done').length;
     const total = steps.length;
@@ -212,7 +229,7 @@ export function createTodoSheet(opts: TodoSheetOptions = {}): {
     sheet.classList.add('hidden');
     bar.setAttribute('aria-expanded', 'false');
     document.removeEventListener('mousedown', closeOnOutside);
-    if (clearAfterClose) { clearBar(); return; }
+    if (clearAfterClose) { clearAfterClose = false; clearBar(); opts.onDismiss?.(); return; }
     render();
   }
 

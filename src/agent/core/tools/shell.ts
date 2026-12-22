@@ -87,10 +87,15 @@ export function runShell(command: string, opts: ShellOptions): Promise<ShellResu
     const out = new HeadTail(headCap, cap - headCap);
     const err = new HeadTail(headCap, cap - headCap);
     let settled = false;
+    // Declared BEFORE finish(): a signal that was already aborted calls onAbort() synchronously,
+    // which reaches clearTimeout() while `const timer` was still in its temporal dead zone — the
+    // promise then rejected with "Cannot access 'timer' before initialization" instead of
+    // reporting "Aborted." (audit 2026-12-22).
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const finish = (r: Omit<ShellResult, 'stdout' | 'stderr'>): void => {
       if (settled) return;
       settled = true;
-      clearTimeout(timer);
+      if (timer) clearTimeout(timer);
       opts.signal?.removeEventListener('abort', onAbort);
       resolve({ ...r, stdout: out.toString(), stderr: err.toString() });
     };
@@ -104,7 +109,7 @@ export function runShell(command: string, opts: ShellOptions): Promise<ShellResu
       if (opts.signal.aborted) onAbort();
       else opts.signal.addEventListener('abort', onAbort, { once: true });
     }
-    const timer = setTimeout(() => {
+    timer = setTimeout(() => {
       killTree(child);
       finish({ exitCode: null, error: `Command timed out after ${opts.timeoutMs}ms and was killed.` });
     }, opts.timeoutMs);

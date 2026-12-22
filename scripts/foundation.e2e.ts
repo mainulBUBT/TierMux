@@ -739,6 +739,29 @@ async function main() {
     ok('19b. on (default): writeFile asks', w2.type === 'denied' && asked === 1, `asked=${asked}`);
   }
 
+  // ── Scenario 19e: commandApproval "never" switches the SHELL OFF, in every mode ──
+  // The `shellDisabled` gate sat BELOW the ask-mode read-only shortcut and below an alwaysAllow
+  // grant, so with the terminal switched off `ls`, `cat secrets.json` and `git log` were still
+  // approved and run (audit 2026-12-22).
+  {
+    const base = { alwaysAllow: new Set<string>(), alwaysDeny: new Set<string>(), autoModeAllowlist: new Set<string>(), shellDisabled: true };
+    let asked = 0;
+    const ask = async () => { asked++; return 'allow' as const; };
+    const cases: Array<[string, Record<string, unknown>, { toolName: string; input?: unknown }]> = [
+      ['plan', { mode: 'full-auto', sessionMode: 'plan' }, { toolName: 'runCommand', input: { command: 'git log --oneline' } }],
+      ['ask (read-only cmd)', { mode: 'full-auto', sessionMode: 'ask' }, { toolName: 'runCommand', input: { command: 'cat config/secrets.json' } }],
+      ['alwaysAllow grant', { mode: 'full-auto', sessionMode: 'agent', alwaysAllow: new Set(['runCommand']) }, { toolName: 'runCommand', input: { command: 'npm run build' } }],
+      ['full-auto', { mode: 'full-auto', sessionMode: 'agent' }, { toolName: 'runCommand', input: { command: 'ls' } }],
+    ];
+    for (const [label, overrides, call] of cases) {
+      const verdict = await resolvePolicy(call as never, { ...base, ...overrides } as never, ask as never);
+      ok(`19e. shellDisabled: runCommand is denied (${label})`, verdict.type === 'denied' && /disabled/.test(verdict.reason ?? ''), JSON.stringify(verdict));
+    }
+    ok('19e. and the human is never even asked', asked === 0, `asked=${asked}`);
+    const notShell = await resolvePolicy({ toolName: 'readFile' }, { ...base, mode: 'ask', sessionMode: 'agent' } as never, ask as never);
+    ok('19e. other tools are unaffected by the shell setting', notShell.type === 'approved', JSON.stringify(notShell));
+  }
+
   // ── Scenario 19d: a read-only SHELL command needs no prompt in agent mode ──────
   // Ask mode and allowlist mode already auto-ran `ls`/`git log`; agent mode with the default
   // commandApproval: 'always' asked for every one of them, so the most permissive session mode

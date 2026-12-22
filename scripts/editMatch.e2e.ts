@@ -181,7 +181,7 @@ console.log('\n— 2026-11-12: open-source agent parity (aider/OpenCode/Codex/Ge
   // Already applied: the replacement is there, the search is not.
   const done = 'const retries = 5;\nrun();\n';
   const e4 = err(apply(done, 'const retries = 3;', 'const retries = 5;'));
-  ok('an already-applied edit says so with the line', /already applied/.test(e4) && /line 1/.test(e4), e4);
+  ok('an already-applied edit says so with the line', /MAY already be applied/.test(e4) && /line 1/.test(e4), e4);
 
   // Closest block: stale context shows the real lines to copy (no re-read).
   const file2 = 'function total(items) {\n  let sum = 0;\n  for (const i of items) sum += i.price;\n  return sum;\n}\n';
@@ -199,6 +199,32 @@ console.log('\n— 2026-11-12: open-source agent parity (aider/OpenCode/Codex/Ge
   ok('changedRegion is empty for no change', changedRegion('x', 'x') === '');
   const big = changedRegion(Array(100).fill('a').join('\n'), Array(100).fill('b').join('\n'));
   ok('changedRegion summarizes a huge change instead of echoing it', /too many to echo/.test(big) && big.length < 200, big);
+}
+
+console.log('\n— An empty search cannot spin forever, and replaceAll crosses the EOL style (audit 2026-12-22) —');
+{
+  // indexOf('', k+1) is k+1 forever: the occurrence walk used to grow until the heap died, taking
+  // the extension host with it.
+  const empty = applyHunk('const a = 1;\n', '', 'const c = 3;\n');
+  ok('an empty search is refused instead of hanging', 'error' in empty && /empty/i.test(empty.error), JSON.stringify(empty));
+  ok('a whitespace-only search is refused too', 'error' in applyHunk('a\n', '  \n', 'b') );
+
+  // replaceAll was implemented as a byte-exact split, so a multi-line search written with LF never
+  // matched a CRLF file, and the error told the model to set the flag it had already set.
+  const crlf = 'function f() {\r\n  a();\r\n  b();\r\n}\r\n\r\nfunction g() {\r\n  a();\r\n  b();\r\n}\r\n';
+  const all = applyHunk(crlf, '  a();\n  b();', '  z();', true);
+  ok('a LF multi-line search still finds its CRLF occurrences with replaceAll',
+    'text' in all && (all.text.match(/z\(\);/g) ?? []).length === 2, JSON.stringify(all));
+  ok('and the file keeps CRLF endings', 'text' in all && !/[^\r]\n/.test(all.text), 'text' in all ? JSON.stringify(all.text) : '');
+  const missing = applyHunk(crlf, '  nope();\n  b();', '  z();', true);
+  ok('replaceAll with no match still explains the miss', 'error' in missing && !/set "replaceAll"/.test(missing.error), JSON.stringify(missing));
+}
+
+console.log('\n— "Already applied" states a possibility, not a fact (audit 2026-12-22) —');
+{
+  const r = applyHunk('export function parse() {}\n', 'function parseHelper() {', 'export function parse() {}');
+  ok('the message says it MAY already be applied', 'error' in r && /may already be applied/i.test(r.error), JSON.stringify(r).slice(0, 160));
+  ok('and no longer forbids a retry outright', !('error' in r) || !/Do not re-send/.test(r.error));
 }
 
 console.log(bad === 0 ? '\nALL PASS' : `\n${bad} FAILED`);

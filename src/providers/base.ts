@@ -208,6 +208,32 @@ export abstract class BaseProvider {
           }
         }
       }
+      // An SSE frame that is not newline-terminated is still a frame. Hand-rolled proxies and some
+      // local servers close the body mid-line, and the unterminated tail was dropped — losing the
+      // final finish_reason (a complete reply read as 'interrupted') or the usage frame (0 tokens)
+      // (audit 2026-12-22).
+      {
+        const tailFrame = buffer.trim();
+        if (tailFrame.startsWith('data:')) {
+          const data = tailFrame.slice(tailFrame.indexOf(':') + 1).trim();
+          if (data === '[DONE]') return 'done';
+          let tailChunk: ChatCompletionChunk | undefined;
+          let tailError: { message: string; status: number } | null = null;
+          try {
+            const chunk = JSON.parse(data) as ChatCompletionChunk;
+            tailError = streamFrameError(chunk);
+            if (!tailError) tailChunk = chunk;
+          } catch (e) {
+            diagLog('sse.parsefail', `content-type=${ctype} tail=${JSON.stringify(data.slice(0, 200))} err=${(e as Error).message}`);
+          }
+          if (tailError && chunkCount === 0) throw new ProviderHttpError(tailError.message, tailError.status);
+          if (tailChunk) {
+            diagLog('sse.tail', `content-type=${ctype} parsed the unterminated final frame`);
+            chunkCount++;
+            yield tailChunk;
+          }
+        }
+      }
       // Fallback: the upstream ignored stream:true and returned one JSON object (common with
       // thin gateways). Re-parse it as a non-streaming completion so the turn isn't blank.
       if (chunkCount === 0 && fullRaw.trim()) {

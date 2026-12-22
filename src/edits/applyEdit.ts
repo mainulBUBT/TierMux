@@ -99,12 +99,25 @@ export class EditGate {
       if ((await this.readIfExists(uri)) !== beforeRaw) {
         return { applied: false, error: 'File changed on disk since the preview was shown — reload and retry the edit.' };
       }
+      // The check above reads DISK, but the apply below replaces the whole DOCUMENT: an unsaved
+      // buffer was wiped (and then persisted) while the guard passed, because the disk still
+      // matched the preview (audit 2026-12-22). Refuse instead of destroying work the user typed.
+      const openDoc = vscode.workspace.textDocuments?.find((d) => d.uri.toString() === uri.toString());
+      if (openDoc?.isDirty) {
+        return { applied: false, error: 'The file has unsaved changes — save it first, then apply the edit (otherwise your edits to it would be lost).' };
+      }
       const edit = new vscode.WorkspaceEdit();
       if (beforeRaw === undefined) edit.createFile(uri, { ignoreIfExists: true });
       edit.replace(uri, new vscode.Range(0, 0, Number.MAX_SAFE_INTEGER, 0), content);
       const applied = await vscode.workspace.applyEdit(edit);
-      if (applied) await vscode.workspace.fs.writeFile(uri, new TextEncoder().encode(content));
-      return { applied };
+      if (!applied) {
+        // applyEdit returns false with NO error for a read-only document, a vetoing extension or a
+        // refused edit — and the only caller dropped the result, so the instruction silently did
+        // nothing (audit 2026-12-22).
+        return { applied: false, error: 'VS Code refused the edit (the file may be read-only, or another extension vetoed it). Nothing was written.' };
+      }
+      await vscode.workspace.fs.writeFile(uri, new TextEncoder().encode(content));
+      return { applied: true };
     });
   }
 }

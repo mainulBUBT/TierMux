@@ -333,6 +333,8 @@ export class GoogleProvider extends BaseProvider {
     let promptBlockReason: string | undefined;
     let candidateBlockReason: string | undefined;
     const BLOCK_REASONS = new Set(['SAFETY', 'RECITATION', 'BLOCKLIST', 'PROHIBITED_CONTENT', 'SPII', 'OTHER']);
+    /** Monotonic per-stream slot for each functionCall — the router merges chunks by `index`. */
+    let nextToolIndex = 0;
 
     try {
       while (true) {
@@ -363,7 +365,14 @@ export class GoogleProvider extends BaseProvider {
           const toolCalls = extractToolCalls(parts);
           if (toolCalls.length > 0) {
             sawToolCall = true;
-            yield frame([{ index: 0, delta: { role: 'assistant', tool_calls: toolCalls }, finish_reason: null }]);
+            // ONE tool call per chunk, each with its own index and a unique id. Emitting them all
+            // under index 0 (with the id seed restarting per frame) made the router merge separate
+            // calls into slot 0 — two Gemini functionCalls arrived as a single call named
+            // `readFilereadFile` with concatenated arguments (audit 2026-12-22).
+            for (const tc of toolCalls) {
+              const index = nextToolIndex++;
+              yield frame([{ index, delta: { role: 'assistant', tool_calls: [{ ...tc, index, id: `${tc.id}_${index}` }] }, finish_reason: null }]);
+            }
           }
           const text = extractText(parts);
           if (text) {
@@ -385,7 +394,11 @@ export class GoogleProvider extends BaseProvider {
 
     // Closing frame: real finish_reason, then a usage-only frame (the router treats usage frames
     // as data-free) so the streamed path records real token counts instead of char/4 estimates.
-    yield frame([{ index: 0, delta: {}, finish_reason: sawToolCall ? 'tool_calls' : toGeminiFinishReason(finishReason) }]);
+    // NO finish_reason when the provider never sent one: synthesizing 'stop' here turned a cut
+    // reply into a complete answer and defeated the 'eof' return below (audit 2026-12-22).
+    if (finishReason !== undefined) {
+      yield frame([{ index: 0, delta: {}, finish_reason: sawToolCall ? 'tool_calls' : toGeminiFinishReason(finishReason) }]);
+    }
     if (lastUsage) {
       const thoughts = lastUsage.thoughtsTokenCount ?? 0;
       yield frame([], {

@@ -52,7 +52,13 @@ interface AnthropicResponse {
   id?: string;
   content?: AnthropicBlock[];
   stop_reason?: string | null;
-  usage?: { input_tokens?: number; output_tokens?: number };
+  // Anthropic reports the prompt in three parts; `input_tokens` alone EXCLUDES the cache.
+  usage?: {
+    input_tokens?: number;
+    output_tokens?: number;
+    cache_read_input_tokens?: number;
+    cache_creation_input_tokens?: number;
+  };
 }
 
 /** `data:<mime>[;base64],<payload>` → raw base64 (re-encoding a non-base64 payload if needed). */
@@ -205,7 +211,13 @@ export class AnthropicMessagesProvider extends BaseProvider {
   private buildBody(messages: ChatMessage[], modelId: string, options: CompletionOptions | undefined, stream: boolean): string {
     const { system, messages: wireMessages } = toAnthropicMessages(messages);
     const wireModel = this.platform === 'custom' && modelId.includes('::') ? modelId.split('::').slice(1).join('::') : modelId;
-    const thinking = thinkingConfig(options?.reasoningEffort);
+    // Anthropic requires the SIGNED `thinking` block of an assistant turn to be replayed when its
+    // tool results go back, and this adapter has nowhere to keep the signature (toAnthropicMessages
+    // rebuilds the turn from text + tool_use only). Force-enabled thinking therefore 400'd on the
+    // very next step of every tool call (audit 2026-12-22). Thinking stays on for the first step and
+    // is dropped exactly where it could not be replayed.
+    const inToolLoop = messages.some((m) => m.role === 'assistant' && (m.tool_calls?.length ?? 0) > 0);
+    const thinking = inToolLoop ? undefined : thinkingConfig(options?.reasoningEffort);
     const requestedMax = options?.max_tokens ?? DEFAULT_MAX_TOKENS;
     // budget_tokens must stay below max_tokens or the API rejects the request outright.
     const maxTokens = thinking ? Math.max(requestedMax, thinking.budget_tokens + 1024) : requestedMax;
@@ -253,10 +265,15 @@ export class AnthropicMessagesProvider extends BaseProvider {
         toolCalls.push({ id: block.id, type: 'function', function: { name: block.name, arguments: JSON.stringify(block.input ?? {}) } });
       }
     }
+    // `input_tokens` EXCLUDES the prompt cache: on a warm conversation it can be a tenth of what
+    // was actually processed, which under-reported the context meter by ~10x (audit 2026-12-22).
+    const promptTokens = (data.usage?.input_tokens ?? 0)
+      + (data.usage?.cache_read_input_tokens ?? 0)
+      + (data.usage?.cache_creation_input_tokens ?? 0);
     const usage: TokenUsage = {
-      prompt_tokens: data.usage?.input_tokens ?? 0,
+      prompt_tokens: promptTokens,
       completion_tokens: data.usage?.output_tokens ?? 0,
-      total_tokens: (data.usage?.input_tokens ?? 0) + (data.usage?.output_tokens ?? 0),
+      total_tokens: promptTokens + (data.usage?.output_tokens ?? 0),
     };
     return {
       id: data.id ?? this.makeId(),
@@ -312,6 +329,8 @@ export class AnthropicMessagesProvider extends BaseProvider {
     let outputTokens = 0;
     let sawToolCall = false;
     let stopReason: string | undefined;
+    /** Did the provider ever say the message was done? (message_delta carries stop_reason.) */
+    let sawMessageDelta = false;
 
     try {
       while (true) {
@@ -330,8 +349,9 @@ export class AnthropicMessagesProvider extends BaseProvider {
 
           const evtType = evt.type as string | undefined;
           if (evtType === 'message_start') {
-            const usage = (evt.message as { usage?: { input_tokens?: number } } | undefined)?.usage;
-            inputTokens = usage?.input_tokens ?? 0;
+            const usage = (evt.message as { usage?: { input_tokens?: number; cache_read_input_tokens?: number; cache_creation_input_tokens?: number } } | undefined)?.usage;
+            // Cache reads/creations are prompt tokens too — see the non-streaming path above.
+            inputTokens = (usage?.input_tokens ?? 0) + (usage?.cache_read_input_tokens ?? 0) + (usage?.cache_creation_input_tokens ?? 0);
           } else if (evtType === 'content_block_start') {
             const index = evt.index as number;
             const block = evt.content_block as { type?: string; id?: string; name?: string } | undefined;
@@ -352,6 +372,7 @@ export class AnthropicMessagesProvider extends BaseProvider {
               yield frame([{ index: 0, delta: { role: 'assistant', tool_calls: [{ index, function: { arguments: delta.partial_json as string } }] }, finish_reason: null }]);
             }
           } else if (evtType === 'message_delta') {
+            sawMessageDelta = true;
             const d = evt.delta as { stop_reason?: string } | undefined;
             const usage = evt.usage as { output_tokens?: number } | undefined;
             if (d?.stop_reason) stopReason = d.stop_reason;
@@ -366,10 +387,13 @@ export class AnthropicMessagesProvider extends BaseProvider {
       reader.cancel().catch(() => { /* stream already closed */ });
     }
 
-    yield frame([{ index: 0, delta: {}, finish_reason: sawToolCall ? 'tool_calls' : stopReason === 'max_tokens' ? 'length' : 'stop' }]);
     yield frame([], { prompt_tokens: inputTokens, completion_tokens: outputTokens, total_tokens: inputTokens + outputTokens });
-    // How the stream ended, for routerProvider's cut detection (review 2026-11-25, finding 5):
-    // reaching here is a clean end — 'eof' matters only when no finish_reason was ever sent.
+    // A synthesized finish_reason made a TRUNCATED reply look complete: the router only flags a cut
+    // when no finish was ever sent, so this unconditional 'stop'/'tool_calls' frame defeated the
+    // 'eof' return right below it (audit 2026-12-22). With no message_delta the caller now gets a
+    // null finish and reports the reply as interrupted, exactly as the OpenAI-wire providers do.
+    if (!sawMessageDelta) return 'eof';
+    yield frame([{ index: 0, delta: {}, finish_reason: sawToolCall ? 'tool_calls' : stopReason === 'max_tokens' ? 'length' : 'stop' }]);
     return 'eof';
   }
 }

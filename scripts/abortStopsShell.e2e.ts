@@ -62,8 +62,22 @@ async function t5(): Promise<void> {
   ok('S5: result still carries the full stdout', result.stdout.includes('alpha') && result.stdout.includes('beta'));
 }
 
+async function t6(): Promise<void> {
+  // A signal that is ALREADY aborted (the engine hands over a dead token when a turn was
+  // stopped before the step ran) hit the `const timer` temporal dead zone inside finish():
+  // the tool returned "Cannot access 'timer' before initialization" instead of "Aborted."
+  // (audit 2026-12-22).
+  const ctrl = new AbortController();
+  ctrl.abort();
+  const start = Date.now();
+  const result = await runShell('sleep 60', { cwd, timeoutMs: 120_000, signal: ctrl.signal });
+  ok('S6: an already-aborted run reports "Aborted."', result.error === 'Aborted.', String(result.error));
+  ok('S6: and never touches the TDZ crash', !/before initialization/.test(result.error ?? ''));
+  ok('S6: it resolves immediately', Date.now() - start < 2000);
+}
+
 (async () => {
-  await t1(); await t2(); await t3(); await t4(); await t5();
+  await t1(); await t2(); await t3(); await t4(); await t5(); await t6();
   console.log(failures ? `\n${failures} FAILURE(S)` : '\nALL PASS');
   process.exit(failures ? 1 : 0);
 })();

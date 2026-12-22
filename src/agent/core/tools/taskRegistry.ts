@@ -15,6 +15,8 @@ import { spawn, type ChildProcess } from 'child_process';
 import { killTree } from './shell';
 
 export const MAX_BACKGROUND_TASKS = 3;
+/** Finished tasks kept for reading after they exit; older ones are dropped (the map was unbounded). */
+const MAX_FINISHED_TASKS = 20;
 export const BACKGROUND_IDLE_TIMEOUT_MS = 30 * 60 * 1000;
 const RING_CAP = 64 * 1024;
 /** Re-append slack: slicing on every data event is O(n²) on chatty servers; trim in batches. */
@@ -59,6 +61,9 @@ export class BackgroundTaskRegistry {
   private tasks = new Map<string, BackgroundTask>();
   private seq = 0;
   private sweepTimer: ReturnType<typeof setInterval> | undefined;
+  /** Set by killAll(). The tool closures of a deleted session still hold THIS object, and a
+   *  spawn through a dead registry is exactly the process killSessionTasks exists to prevent. */
+  private closed = false;
   private listeners = new Set<() => void>();
 
   /** Subscribe to task-list mutations (spawn/exit/stop/kill) — returns unsubscribe. The UI
@@ -81,6 +86,7 @@ export class BackgroundTaskRegistry {
    *  with no timeout and output kept in a ring buffer instead of a one-shot resolve. */
   start(command: string, opts: { cwd: string; sessionId?: string; signal?: AbortSignal }): StartResult {
     if (!command.trim()) return { error: 'Missing required "command" argument.' };
+    if (this.closed) return { error: 'This session\'s background tasks were stopped (session deleted or the extension shut down) — nothing was started.' };
     const running = this.list().filter((t) => t.status === 'running');
     if (running.length >= MAX_BACKGROUND_TASKS) {
       // Naming the tenants lets the model pick one to stop instead of guessing or spawning more.
@@ -124,6 +130,7 @@ export class BackgroundTaskRegistry {
     task.child.on('close', (code) => {
       task.exitCode = code;
       if (task.status === 'running') { task.status = 'exited'; this.changed(); }
+      this.evictFinished();
       this.maybeStopSweeping();
     });
     this.tasks.set(id, task);
@@ -131,6 +138,20 @@ export class BackgroundTaskRegistry {
     this.changed();
     console.log(`[tiermux] background ${id} started (session ${opts.sessionId ?? '-'}): ${command}`);
     return { task };
+  }
+
+  /** Drop the oldest FINISHED tasks beyond MAX_FINISHED_TASKS — a long-lived session that ran
+   *  hundreds of builds kept every ring buffer (64KB each) forever (audit 2026-12-22). Running
+   *  tasks are never evicted, and insertion order makes "oldest" the map head. */
+  private evictFinished(): void {
+    let finished = this.list().filter((t) => t.status !== 'running').length;
+    if (finished <= MAX_FINISHED_TASKS) return;
+    for (const t of this.list()) {
+      if (finished <= MAX_FINISHED_TASKS) break;
+      if (t.status === 'running') continue;
+      this.tasks.delete(t.id);
+      finished--;
+    }
   }
 
   list(): BackgroundTask[] {
@@ -193,6 +214,7 @@ export class BackgroundTaskRegistry {
   }
 
   killAll(): void {
+    this.closed = true;
     let killed = false;
     for (const t of this.tasks.values()) {
       if (t.status === 'running') {

@@ -10,23 +10,23 @@ import { enrichFetchError, ProviderHttpError } from '../src/providers/base';
 let bad = 0;
 const ok = (n: string, c: boolean, d = '') => { console.log(`${c ? 'PASS' : 'FAIL'}  ${n}${d ? `   (${d.slice(0, 240)})` : ''}`); if (!c) bad++; };
 
-const hits: Array<{ url?: string; auth?: string; model?: string }> = [];
+const hits: Array<{ url?: string; auth?: string; model?: string; body?: string }> = [];
 const server = http.createServer((req, res) => {
   let body = '';
   req.on('data', (d) => { body += d; });
   req.on('end', () => {
-    hits.push({ url: req.url, auth: req.headers.authorization, model: (JSON.parse(body || '{}') as { model?: string }).model });
+    hits.push({ url: req.url, auth: req.headers.authorization, model: (JSON.parse(body || '{}') as { model?: string }).model, body });
     res.writeHead(200, { 'content-type': 'text/event-stream' });
     res.end(`data: ${JSON.stringify({ id: 'x', object: 'chat.completion.chunk', choices: [{ index: 0, delta: { role: 'assistant', content: 'hi' }, finish_reason: 'stop' }] })}\n\ndata: [DONE]\n\n`);
   });
 });
 
-async function turn(over: Record<string, unknown>) {
+async function turn(over: Record<string, unknown>, streamOver: Record<string, unknown> = {}) {
   hits.length = 0;
   let text = '';
   let error = '';
   try {
-    const r = await createRouterProvider({ taskKind: 'chat', ...over }).doStream({ prompt: [{ role: 'user', content: [{ type: 'text', text: 'go' }] }] } as never);
+    const r = await createRouterProvider({ taskKind: 'chat', ...over }).doStream({ prompt: [{ role: 'user', content: [{ type: 'text', text: 'go' }] }], ...streamOver } as never);
     const reader = (r as { stream: ReadableStream }).stream.getReader();
     for (;;) {
       const { done, value } = await reader.read();
@@ -56,6 +56,14 @@ server.listen(0, async () => {
   const pinned = await turn({ pinnedModel: 'custom::c_key::my-model' });
   ok('a pinned custom model serves the turn', pinned.text === 'hi', JSON.stringify(pinned));
   ok('the request carries the upstream id and the key', hits[0]?.url === '/v1/chat/completions' && hits[0]?.model === 'my-model' && hits[0]?.auth === 'Bearer sk-custom', JSON.stringify(hits));
+
+  // The engine sets toolChoice ('required' on the plan-gap continuation); it used to be dropped in
+  // the router, so NO provider was ever actually forced (audit 2026-12-22).
+  const TOOLS = [{ type: 'function', name: 'readFile', description: 'read', inputSchema: { type: 'object', properties: { path: { type: 'string' } } } }];
+  await turn({ pinnedModel: 'custom::c_key::my-model' }, { tools: TOOLS, toolChoice: { type: 'tool', toolName: 'readFile' } });
+  const forced = JSON.parse(hits[0]?.body ?? '{}') as { tool_choice?: { type?: string; function?: { name?: string } }; tools?: unknown[] };
+  ok('toolChoice reaches the wire as tool_choice', forced.tool_choice?.function?.name === 'readFile', JSON.stringify(forced.tool_choice));
+  ok('and the tool itself is advertised', (forced.tools?.length ?? 0) === 1, JSON.stringify(forced.tools));
 
   const auto = await turn({});
   ok('Auto can route to a ticked custom model', auto.text === 'hi' && hits.length === 1, JSON.stringify(auto));

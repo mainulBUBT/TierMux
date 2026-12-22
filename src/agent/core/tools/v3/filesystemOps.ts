@@ -11,6 +11,7 @@ import { withPathLock } from '../pathLock';
 import { visibleFileState } from './visibleRead';
 import { workspaceErrorSignatures } from '../workspace/formatDiagnostics';
 import { diagnosticsNote } from './editFile';
+import { decodeTextFile, encodeTextFile } from './textBytes';
 import { syntaxNote } from '../workspace/syntaxCheck';
 import type { ToolsetBindings } from './index';
 
@@ -40,7 +41,16 @@ export function createWriteFileTool(bindings: ToolsetBindings = {}) {
         const uri = resolveWorkspacePath(path);
         const done = await withPathLock(uri, async (): Promise<{ error: string } | { before: Set<string> }> => {
           let existing: string | null = null;
-          try { existing = new TextDecoder().decode(await vscode.workspace.fs.readFile(uri)); } catch { /* create */ }
+          let bom = false;
+          try {
+            const bytes = await vscode.workspace.fs.readFile(uri);
+            const decoded = decodeTextFile(bytes);
+            // A binary / non-UTF-8 target is not something a text write may replace: the model only
+            // ever saw U+FFFD for its bytes, so its "full content" cannot be faithful (audit 2026-12-22).
+            if ('error' in decoded) return { error: `${path} cannot be overwritten as text: ${decoded.error}. writeFile replaces the whole file, so the existing bytes would be destroyed. Edit it outside the agent, or delete it first if it should be replaced.` };
+            existing = decoded.text;
+            bom = decoded.bom;
+          } catch { /* create */ }
           // A full overwrite is only safe from a verbatim, current copy. The transcript is what the
           // model actually sees (aged/pruned already), so a read that was stubbed or is stale fails.
           const messages = options?.messages;
@@ -62,7 +72,7 @@ export function createWriteFileTool(bindings: ToolsetBindings = {}) {
           let before = new Set<string>();
           try { before = workspaceErrorSignatures(vscode.languages.getDiagnostics()); } catch { /* unavailable */ }
           try { bindings.onBeforeWrite?.(uri, existing); } catch { /* checkpointing must never block a write */ }
-          await vscode.workspace.fs.writeFile(uri, new TextEncoder().encode(content));
+          await vscode.workspace.fs.writeFile(uri, encodeTextFile(content, bom));
           return { before };
         });
         if ('error' in done) return done;

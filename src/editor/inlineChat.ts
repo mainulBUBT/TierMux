@@ -38,11 +38,16 @@ export function registerInlineChat(editGate: EditGate): vscode.Disposable {
         );
         const newCode = stripFences(result.text).trimEnd();
         if (useWholeFile) {
-          await editGate.write(editor.document.uri, newCode + '\n');
+          const res = await editGate.write(editor.document.uri, newCode + '\n');
+          // A refusal (user reject, dirty buffer, refused applyEdit) used to be dropped here, so the
+          // instruction looked like it ran and nothing happened (audit 2026-12-22).
+          if (!res.applied && res.error) void vscode.window.showWarningMessage(`${PRODUCT_NAME}: ${res.error}`);
         } else {
           const edit = new vscode.WorkspaceEdit();
           edit.replace(editor.document.uri, range, newCode);
-          await vscode.workspace.applyEdit(edit);
+          if (!(await vscode.workspace.applyEdit(edit))) {
+            void vscode.window.showWarningMessage(`${PRODUCT_NAME}: VS Code refused the edit (the file may be read-only, or another extension vetoed it).`);
+          }
         }
       } catch (e) {
         void vscode.window.showErrorMessage(`Inline edit failed: ${e instanceof Error ? e.message : e}`);

@@ -149,7 +149,9 @@ export async function runSubagent(opts: SubagentOpts): Promise<SubagentResult> {
 
     diagLog('subagent.finish', `steps=${stepsCount} summaryLen=${finalAnswer.length}`);
     return {
-      summary: finalAnswer || 'Sub-agent completed the investigation without additional notes.',
+      // An empty answer is NOT a completed investigation. The old wording asserted success and the
+      // parent acted on it as if the work had been done (audit 2026-12-22).
+      summary: finalAnswer || 'The sub-agent returned no findings — treat its work as unverified and check the result yourself before relying on it.',
       stepsCount,
       agent: def.name,
     };

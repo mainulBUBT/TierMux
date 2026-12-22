@@ -1,5 +1,6 @@
 
 
+import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { effectiveRootUri } from './workspaceRoot';
@@ -25,6 +26,34 @@ function stripWorkspacePrefix(input: string, root: vscode.Uri): string {
 
 /** Resolves a workspace-relative path to a Uri, confined to the workspace root — same
  *  containment every path-taking tool (including runCommand's `cwd`) uses. */
+/** Real path of `p`, or of its deepest EXISTING ancestor with the remaining tail re-appended —
+ *  a file the tool is about to create has no real path of its own yet. */
+function realPathOf(p: string): string {
+  let probe = p;
+  for (let i = 0; i < 64; i++) {
+    try {
+      const real = fs.realpathSync(probe).replace(/\\/g, '/');
+      const tail = probe === p ? '' : p.slice(probe.length).replace(/\\/g, '/');
+      return (real.replace(/\/+$/, '') + tail);
+    } catch {
+      const parent = path.dirname(probe);
+      if (parent === probe) return p.replace(/\\/g, '/');
+      probe = parent;
+    }
+  }
+  return p.replace(/\\/g, '/');
+}
+
+/** Does this path leave the workspace THROUGH A SYMLINK? Containment above is lexical, while
+ *  `workspace.fs` (and every command) follows links, so a `config -> ~/.config` symlink committed
+ *  in the repo let a tool write or delete outside the workspace while reporting an inside path
+ *  (audit 2026-12-22). Checked on the real path of the deepest existing ancestor. */
+function escapesViaSymlink(uri: vscode.Uri, root: vscode.Uri): boolean {
+  const target = realPathOf(uri.fsPath);
+  const base = realPathOf(root.fsPath).replace(/\/+$/, '');
+  return target !== base && !target.startsWith(base + '/');
+}
+
 export function resolveWorkspacePath(relPath: string): vscode.Uri {
   // Goes through `effectiveRootUri` so a fleet-pipeline worker (wrapped in
   // `runWithWorkspaceRoot`) resolves paths against its OWN worktree, while the main-agent path —
@@ -33,6 +62,7 @@ export function resolveWorkspacePath(relPath: string): vscode.Uri {
   const rel = stripWorkspacePrefix((relPath ?? '').trim(), root);
   const uri = vscode.Uri.joinPath(root, rel.replace(/^[/\\]+/, ''));
   if (!isInsideRoot(uri, root)) throw new Error(`Path escapes the workspace: ${relPath}`);
+  if (escapesViaSymlink(uri, root)) throw new Error(`Path leaves the workspace through a symlink: ${relPath}`);
   return uri;
 }
 

@@ -85,6 +85,13 @@ async function main() {
   const none = await read({ path: 'src/zzzzzz.go' });
   ok('an unrelated name gets the plain message', /File not found: src\/zzzzzz\.go$/.test(none.trim()), none);
 
+  console.log('\n— an offset past the end says so, instead of showing an empty file —');
+  const past = await read({ path: 'small.php', offset: 9 });
+  ok('the model is told the offset is past the end', /past the end/.test(past), past.slice(0, 120));
+  // 'a\nb\nc\n' splits to 4 elements — the trailing empty line is real to a line-numbered reader.
+  ok('…and how many lines the file really has', /4 lines/.test(past), past.slice(0, 120));
+  ok('…with no bogus empty <file> block', !past.includes('</file>'), past.slice(0, 120));
+
   fs.rmSync(root, { recursive: true, force: true });
   console.log(bad === 0 ? '\nRead paging holds.' : `\n${bad} FAILED`);
   process.exit(bad === 0 ? 0 : 1);
