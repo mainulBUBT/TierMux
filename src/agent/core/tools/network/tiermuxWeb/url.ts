@@ -54,14 +54,18 @@ export function normalizeSearchResultUrl(rawUrl: string): string {
     const parsed = new URL(rawUrl);
     const hostname = parsed.hostname.toLowerCase();
 
-    if (hostname.startsWith("r.search.yahoo.com")) {
-      const target = parsed.searchParams.get("RU");
-      if (target) return decodeURIComponent(target);
-    }
-
-    if (hostname.endsWith("search.yahoo.com") && parsed.pathname === "/search") {
-      const target = parsed.searchParams.get("RU");
-      if (target) return decodeURIComponent(target);
+    if (hostname.startsWith("r.search.yahoo.com") || (hostname.endsWith("search.yahoo.com") && parsed.pathname === "/search")) {
+      // Real Yahoo redirects carry the target as a PATH segment — `/_ylt=x/RV=2/RU=<encoded>/RK=2/
+      // RS=…` — so a query-only lookup never matched and the engine's own URL was returned as the
+      // result (audit 2026-12-22).
+      const target = parsed.searchParams.get("RU") ?? /\/RU=([^/]+)/.exec(parsed.pathname)?.[1];
+      if (target) {
+        try {
+          return decodeURIComponent(target);
+        } catch {
+          return target;
+        }
+      }
     }
 
     if (hostname.includes("google.") && parsed.pathname === "/url") {
@@ -143,7 +147,7 @@ export function isInternalSearchEngineUrl(url: string): boolean {
     const hostname = parsed.hostname.toLowerCase();
     const pathname = parsed.pathname.toLowerCase();
 
-    if (hostname === "search.yahoo.com" && pathname === "/search") return true;
+    if (hostname.endsWith("search.yahoo.com") && (pathname === "/search" || hostname.startsWith("r.search.yahoo.com"))) return true;
     if ((hostname === "www.ask.com" || hostname === "ask.com") && pathname.startsWith("/web")) return true;
     if ((hostname === "search.marginalia.nu" || hostname === "marginalia-search.com") && pathname.startsWith("/search")) return true;
     if (hostname.endsWith("duckduckgo.com") && (pathname === "/html" || pathname === "/html/" || pathname.startsWith("/l/"))) return true;

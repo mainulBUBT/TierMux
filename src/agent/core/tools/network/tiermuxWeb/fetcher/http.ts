@@ -22,6 +22,18 @@ type JSDOMConstructor = new (html: string) => { window: { document: DomDocument 
 const cache = new LRUCache<FetcherResult>(TIERMUXWEB_CONFIG.cacheMaxEntries, TIERMUXWEB_CONFIG.cacheTTL);
 const inflight = new InflightMap<FetcherResult | null>();
 
+/** The cache/inflight key. Both options change the RESULT (links present or not, content cut to
+ *  a different length), so keying on the bare URL served a link-less body to a later browse that
+ *  asked for links (audit 2026-12-22). */
+export function fetcherCacheKey(
+  url: string,
+  opts: { extractLinks?: boolean; maxContentLength?: number } = {},
+): string {
+  const links = (opts.extractLinks ?? DEFAULT_FETCHER_OPTIONS.extractLinks) ? 1 : 0;
+  const max = opts.maxContentLength ?? DEFAULT_FETCHER_OPTIONS.maxContentLength;
+  return `${url}|links:${links}|max:${max}`;
+}
+
 const MAX_BODY_BYTES = 2 * 1024 * 1024;
 const BODY_READ_TIMEOUT_MS = 15_000;
 
@@ -162,24 +174,31 @@ export const httpFetcher: Fetcher = {
     const timeout = opts?.timeout ?? DEFAULT_FETCHER_OPTIONS.timeout;
     const shouldExtractLinks = opts?.extractLinks ?? DEFAULT_FETCHER_OPTIONS.extractLinks;
 
-    const cached = cache.get(url);
+    const cacheKey = fetcherCacheKey(url, { extractLinks: shouldExtractLinks, maxContentLength });
+    const cached = cache.get(cacheKey);
     if (cached) return cached;
 
-    return inflight.getOrSet(url, async () => {
+    return inflight.getOrSet(cacheKey, async () => {
       const start = Date.now();
 
       try {
         const ctrl = new AbortController();
         const timer = setTimeout(() => ctrl.abort(), timeout);
-        const res = await safeFetch(url, {
-          signal: ctrl.signal,
-          headers: {
-            "User-Agent": TIERMUXWEB_CONFIG.userAgent,
-            Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,text/plain,*/*;q=0.1",
-            "Accept-Language": "en-US,en;q=0.9",
-          },
-        });
-        clearTimeout(timer);
+        let res: Response;
+        try {
+          res = await safeFetch(url, {
+            signal: ctrl.signal,
+            headers: {
+              "User-Agent": TIERMUXWEB_CONFIG.userAgent,
+              Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,text/plain,*/*;q=0.1",
+              "Accept-Language": "en-US,en;q=0.9",
+            },
+          });
+        } finally {
+          // Cleared on the throw path too — an SSRF block left the abort timer armed for the
+          // whole timeout window (audit 2026-12-22).
+          clearTimeout(timer);
+        }
 
         if (!res.ok) return null;
 
@@ -212,7 +231,7 @@ export const httpFetcher: Fetcher = {
           ms,
         };
 
-        cache.set(url, result);
+        cache.set(cacheKey, result);
         return result;
       } catch {
         return null;

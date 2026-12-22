@@ -30,7 +30,12 @@ export function isUrlSafe(url: string): { safe: boolean; reason?: string } {
     if (hostname.includes(":") || hostname.startsWith("[")) {
       return { safe: false, reason: "IP address not allowed" };
     }
-    const privateHosts = ["localhost", "localhost.localdomain"];
+    // Cloud metadata endpoints are reachable by NAME, not just by IP — they are the classic
+    // SSRF target and never a public site (audit 2026-12-22).
+    const privateHosts = [
+      "localhost", "localhost.localdomain",
+      "metadata", "metadata.google.internal", "metadata.azure.com", "metadata.tencentyun.com",
+    ];
     if (privateHosts.includes(hostname)) {
       return { safe: false, reason: "Private hostname not allowed" };
     }
@@ -58,8 +63,14 @@ export function isUrlSafe(url: string): { safe: boolean; reason?: string } {
 }
 
 export function checkDownloadRequest(url: string): { allowed: boolean; warning?: string } {
-  const parsed = new URL(url);
-  const pathname = parsed.pathname.toLowerCase();
+  let pathname: string;
+  try {
+    pathname = new URL(url).pathname.toLowerCase();
+  } catch {
+    // Not a URL at all — nothing can be downloaded from it, and a throw here would take the
+    // whole link list down (audit 2026-12-22).
+    return { allowed: true };
+  }
   const isDownload = pathname.includes("/download/") ||
                      pathname.includes("/releases/download/") ||
                      BLOCKED_DOWNLOAD_EXTENSIONS.some(ext => pathname.endsWith(ext));
