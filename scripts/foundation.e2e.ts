@@ -20,7 +20,7 @@ import { setMcpManager } from '../src/agent/core/tools/mcp/manager';
 import { buildV3ToolSet } from '../src/agent/core/tools/v3';
 import { createStreamTextSplitter } from '../src/agent/core/routerProvider';
 import { composeSystemPrompt } from '../src/context/system';
-import { gatherPromptContext, invalidatePromptContext } from '../src/context/promptContext';
+import { gatherPromptContext, invalidatePromptContext, formatLocalDate } from '../src/context/promptContext';
 import * as vscode from 'vscode';
 import type { AgentOpts, AgentResult } from '../src/agent/agent';
 import type { ChatMessage } from '../src/shared/types';
@@ -646,8 +646,12 @@ async function main() {
       // ── Scenario 17: environment context + prompt length pin ────────────────
       let ctx = await gatherPromptContext();
       const prompt = composeSystemPrompt('agent', ctx);
-      ok('17. <environment_context> present with date + workspace', prompt.includes('<environment_context>') && prompt.includes(new Date().toISOString().slice(0, 10)) && prompt.includes(path.basename(ws.root)),
+      ok('17. <environment_context> present with date + workspace', prompt.includes('<environment_context>') && prompt.includes(formatLocalDate()) && prompt.includes(path.basename(ws.root)),
         prompt.slice(0, 400));
+      // The date must be the LOCAL calendar day — the UTC slice told a UTC+6 user "yesterday".
+      ok('17. the prompt date is the local day, not the UTC one',
+        formatLocalDate(new Date(2026, 0, 2, 2, 0, 0)) === '2026-01-02' && formatLocalDate(new Date(2026, 11, 31, 23, 30, 0)) === '2026-12-31',
+        `${formatLocalDate(new Date(2026, 0, 2, 2, 0, 0))} / ${formatLocalDate(new Date(2026, 11, 31, 23, 30, 0))}`);
       // Length pin through the REAL pipeline: a 9K rules file → loadProjectRules caps 8K →
       // gatherPromptContext slices to MAX_RULES_INJECT → composed prompt stays bounded.
       fs.writeFileSync(path.join(ws.root, 'AGENTS.md'), 'x'.repeat(9_000), 'utf8');

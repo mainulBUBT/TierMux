@@ -7,6 +7,7 @@
 
 import * as vscode from 'vscode';
 import * as nodeOs from 'os';
+import * as nodePath from 'path';
 import { loadProjectRules } from './projectRules';
 import { loadUserMemory } from './userMemory';
 import { currentBranch, statusLines } from '../edits/gitSnapshot';
@@ -43,16 +44,28 @@ export interface PromptContext {
   symbolMap?: string;
 }
 
+/** The LOCAL calendar date. `toISOString()` is UTC: for a user at UTC+6 the prompt said
+ *  "yesterday" until 06:00 local, so the model compared every search result's date against the
+ *  wrong day (and the webSearch prompt tells it to do exactly that). Audit 2026-12-22. */
+export function formatLocalDate(now: Date = new Date()): string {
+  const year = now.getFullYear();
+  const month = String(now.getMonth() + 1).padStart(2, '0');
+  const day = String(now.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
 async function gatherEnv(): Promise<EnvFacts> {
   const env: EnvFacts = {
-    date: new Date().toISOString().slice(0, 10),
+    date: formatLocalDate(),
     os: `${process.platform} ${nodeOs.release()}`,
   };
   try {
     const root = vscode.workspace.workspaceFolders?.[0]?.uri;
     if (root) {
       env.workspacePath = root.fsPath;
-      env.workspaceName = root.fsPath.split('/').filter(Boolean).pop();
+      // nodePath.basename, not split('/'): on Windows the separator is '\' and the whole path
+      // became the workspace name.
+      env.workspaceName = nodePath.basename(root.fsPath);
       // Git facts — omitted (not error lines) outside a repo or when git is slow/absent.
       try { env.branch = await currentBranch(root.fsPath); } catch { /* not a repo */ }
       if (env.branch) {
