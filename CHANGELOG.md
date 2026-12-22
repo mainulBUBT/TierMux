@@ -5,6 +5,29 @@ All notable changes to TierMux are documented here. The format is loosely
 
 ## [Unreleased]
 
+### Fixed — harness audit, part two: state that outlived its turn (2026-12-22)
+
+- **Per-turn token usage belongs to its turn.** The footer read a before/after diff of the SHARED
+  `UsageTracker`, so two chats running at once charged each other's tokens — and those numbers are
+  persisted onto the transcript entry. The engine's usage sink now accumulates per requestId.
+  Pinned by `test:e2e:host-state`.
+- **A rename on an empty chat is saved.** `persist` skipped sessions with no transcript, so a title
+  typed before the first message reverted to "New chat" on the next reload — and the
+  `userRenamedTitle` flag never reached disk, so auto-title could overwrite it.
+- **"Revert to here" no longer leaves per-turn state behind.** `lastTodos`, `resumeMode`, `planRun`
+  and `executingPlan` are rebuilt from what the remaining transcript can justify: a stale todo list
+  made the NEXT turn splice the deleted plan's remaining items in, and a stale `resumeMode` resumed
+  with a mode that no longer applied. The paused flag is now persisted per transcript turn so a
+  genuinely paused last turn keeps its Continue affordance.
+- **A new message abandons a plan waiting on a click.** Its withheld request/exploration used to
+  replay into history AFTER the newer turn when the stale card was clicked later.
+- **The background-approval notification keys are pruned** when a run's cards are settled — one
+  key per turn was kept for the life of the window.
+- **A refined plan card still lands after the turn ends.** The prose-fallback upgrade was gated on
+  `isActiveRun`, which is always false by then (the CARD is what waits for a click), so the
+  structured steps were silently dropped.
+- A failing "open the diff" click now reports instead of raising an unhandled rejection.
+
 ### Fixed — harness audit: verdicts that described a tree that no longer existed (2026-12-22)
 
 - **The verify verdict now describes the FINAL tree.** The verify gate runs first, but the audit,

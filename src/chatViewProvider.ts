@@ -354,6 +354,12 @@ interface Session {
    *  the events are summed rather than listed). Merged into liveRationale.answered on every
    *  change and drained with it at turn end. */
   liveAnswered: Map<string, AnsweredModel[]>;
+  /** Provider-measured tokens for each in-flight requestId. The footer USED to read a
+   *  before/after diff of the shared UsageTracker, so two chats running at once charged each
+   *  other's tokens — and those numbers are persisted onto the transcript entry (audit
+   *  2026-12-22). Same keyed-by-requestId lifecycle as liveSteps: filled by usageSink, drained
+   *  by takeTurnUsage. */
+  turnUsage: Map<string, { promptTokens: number; completionTokens: number; totalTokens: number }>;
   /** Task kind of the most recent selection — the re-posted rationale needs it on the wire. */
   liveTaskKind?: string;
   /** git-status snapshot (porcelain lines) captured just BEFORE each agent shell command runs,
@@ -596,6 +602,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       checkpoints: new CheckpointManager(vscode.workspace.workspaceFolders?.[0]?.uri.fsPath),
       lastWindow: 0,
       liveSteps: new Map(),
+      turnUsage: new Map(),
       liveRationale: new Map(),
       liveRationaleRaw: new Map(),
       liveAnswered: new Map(),
@@ -646,6 +653,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       checkpoints: new CheckpointManager(vscode.workspace.workspaceFolders?.[0]?.uri.fsPath, s.checkpoints),
       lastWindow: 0,
       liveSteps: new Map(),
+      turnUsage: new Map(),
       liveRationale: new Map(),
       liveRationaleRaw: new Map(),
       liveAnswered: new Map(),
@@ -701,7 +709,11 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   private persist(sessionId: string): void {
     const s = this.sessions.get(sessionId);
     if (!s) return;
-    if (s.transcript.length) {
+    // An empty chat still carries a user-chosen title: `userRenamedTitle` is the user's own
+    // decision to keep forever, and skipping the save meant a rename before the first message
+    // reverted to "New chat" on the next reload (and blocked auto-title, since the flag never
+    // reached disk) (audit 2026-12-22).
+    if (s.transcript.length || s.userRenamedTitle) {
       this.store.save({
         id: s.id, title: s.title, titleGenerated: s.titleGenerated, ts: Date.now(), transcript: s.transcript,
         model: s.model, reasoningEffort: s.reasoningEffort, history: s.history, inProgressTurn: s.inProgressTurn,
@@ -923,6 +935,11 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     }
     for (const id of approvalIds) this.post({ type: 'approvalDismissed', sessionId: s.id, id });
     for (const id of permissionIds) this.post({ type: 'approvalDismissed', sessionId: s.id, id });
+    // The one-notification-per-run guard is keyed `${sessionId}:${requestId}` and otherwise only
+    // cleared by an ANSWERED card. A stopped/cancelled run left its key behind forever — one per
+    // turn, for the life of the window (audit 2026-12-22).
+    const prefix = `${s.id}:`;
+    for (const key of this.approvalNotified) if (key.startsWith(prefix)) this.approvalNotified.delete(key);
   }
 
   /** Resolve every in-flight in-chat `askUser` prompt as 'cancelled' so the agent loop never hangs.
@@ -1569,7 +1586,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         const s = this.current();
         const root = vscode.workspace.workspaceFolders?.[0]?.uri;
         const uriStr = m.uri.includes('://') || !root ? m.uri : vscode.Uri.joinPath(root, m.uri).toString();
-        s.checkpoints.openDiff(m.id, uriStr);
+        void Promise.resolve(s.checkpoints.openDiff(m.id, uriStr)).catch(() => {
+          this.post({ type: 'notice', sessionId: s.id, text: 'Could not open the diff for that file.' });
+        });
         break;
       }
       case 'revertTo':
@@ -2452,6 +2471,13 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     // it can keep editing. See withModeTag.
     const historyContent = withModeTag(baseContent, m.mode as AgentMode, s.lastMode);
     s.lastMode = m.mode as AgentMode;
+    // A plan card waiting for a click holds the withheld request + exploration (pendingPlanUser /
+    // pendingPlanWork) so approval can replay them. Typing a new message instead is an implicit
+    // abandon: the approve path pushed that OLD exchange into history AFTER the new one whenever
+    // the stale card was clicked later, leaving the model a transcript in the wrong order
+    // (audit 2026-12-22). The card itself stays in its turn as a proposal.
+    s.pendingPlanUser = undefined;
+    s.pendingPlanWork = undefined;
     s.history.push({ role: 'user', content: historyContent });
     s.transcript.push({ role: 'user', text: prompt, requestId: m.requestId, ts: Date.now(), historyLen: s.history.length - 1, attachments: m.attachments });
     s.updatedAt = Date.now();
@@ -2494,7 +2520,6 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     this.post({ type: 'assistantStart', sessionId: s.id, requestId: m.requestId, platform: '', model: '' });
 
     try {
-      const before = this.deps.usage.get();
       await s.checkpoints.begin(m.requestId, prompt.slice(0, 60));
       diagLog('send.gate', `requestId=${m.requestId} · checkpoint begun`);
       const sentAt = Date.now();
@@ -2562,13 +2587,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         return;
       }
 
-      const after = this.deps.usage.get();
-      let usage = {
-        promptTokens: after.promptTokens - before.promptTokens,
-        completionTokens: after.completionTokens - before.completionTokens,
-        reasoningTokens: after.reasoningTokens - before.reasoningTokens,
-        totalTokens: after.totalTokens - before.totalTokens,
-      };
+      const usage = this.takeTurnUsage(s, m.requestId);
 
       // Unfinished todos surface the Continue button (`resumable`). The host presses it itself only
       // within shouldAutoContinue's bounds: an unbounded auto-resume lived here for a day
@@ -2755,6 +2774,17 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       ? s.history.slice(0, cut)
       : s.transcript.map((t) => ({ role: t.role, content: t.text }));
 
+    // The removed turns owned this derived state, and nothing else clears it: a stale `lastTodos`
+    // made the NEXT turn splice the deleted plan's remaining items into its todo list, and a
+    // stale `resumeMode` resumed with a mode that no longer applied (audit 2026-12-22). Rebuild
+    // what the transcript can still justify — a paused last turn keeps its Continue affordance.
+    const lastTurn = s.transcript[s.transcript.length - 1];
+    s.lastTodos = undefined;
+    s.resumeMode = lastTurn?.role === 'assistant' && lastTurn.paused ? s.lastMode : undefined;
+    s.planRun = undefined;
+    s.executingPlan = false;
+    // No `todos` post: the checklist is per-turn on the wire and switchSession rebuilds the
+    // pane, which clears the bar (media/src/main.ts).
     this.post({ type: 'switchSession', sessionId: s.id, messages: s.transcript });
     this.post({ type: 'setInput', text: removedText, attachments: removedAttachments });
     if (fileCount) this.post({ type: 'notice', sessionId: s.id, text: `Reverted ${fileCount} file${fileCount !== 1 ? 's' : ''} to this point.`, icon: 'revert' });
@@ -2805,7 +2835,10 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     const pendingAtStart = s.pendingPlanUser;
     void structurePlanSteps(rawText).then((steps) => {
       if (!steps || !steps.length) return;
-      if (!this.isActiveRun(s, requestId)) return;
+      // NOT `isActiveRun`: the plan turn ENDS when the card is posted — the card is what waits for
+      // a click — so the liveness check always lost the race and the refined steps were silently
+      // dropped (audit 2026-12-22). The card's own presence is the real guard.
+      if (!s.cards.some((c) => c.type === 'planProposed' && c.requestId === requestId)) return;
       if (s.pendingPlanUser !== pendingAtStart) return; // already approved/deferred/discarded
       this.postCard(s, { type: 'planProposed', sessionId: s.id, requestId, steps: formatStructuredSteps(steps), decisions: s.planDecisions.length ? [...s.planDecisions] : undefined });
     });
@@ -2999,7 +3032,6 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       s.history.push({ role: 'user', content: planPrompt });
       s.transcript.push({ role: 'user', text: planPrompt, requestId, ts: Date.now(), historyLen: s.history.length - 1 });
       this.post({ type: 'userEcho', sessionId: s.id, requestId, text: planPrompt });
-      const before = this.deps.usage.get();
       const sentAt = Date.now();
       const result = await runAgentStream({ ...this.makeAgentOpts(s, requestId, 'agent', s.reasoningEffort, cbk, s.model), todos: seeded }, {});
 
@@ -3032,13 +3064,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         this.post({ type: 'assistantMessage', sessionId: s.id, requestId, text: errorText, platform: turnPlatformLabel(s.model, result, this.deps), model: turnModelLabel(s.model, result.model) });
         return;
       }
-      const after = this.deps.usage.get();
-      const usage = {
-        promptTokens: after.promptTokens - before.promptTokens,
-        completionTokens: after.completionTokens - before.completionTokens,
-        reasoningTokens: after.reasoningTokens - before.reasoningTokens,
-        totalTokens: after.totalTokens - before.totalTokens,
-      };
+      const usage = this.takeTurnUsage(s, requestId);
       this.persistAgentTurn(s, result);
       this.pushAssistantTurn(s, requestId, result, sentAt, usage);
       this.rememberWindow(s, result.platform, result.model);
@@ -3113,6 +3139,21 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     this.post({ type: 'selectionRationale', sessionId: s.id, requestId, taskKind: s.liveTaskKind ?? raw.taskKind, ...display });
   }
 
+  /** The tokens THIS turn's provider calls reported — read from the per-requestId accumulator
+   *  (usageSink) instead of diffing the shared UsageTracker, which mixed concurrent chats'
+   *  tokens into one turn's footer and persisted the wrong numbers (audit 2026-12-22).
+   *  reasoningTokens stays 0: no provider path reports it to the engine's usage hook. */
+  private takeTurnUsage(s: Session, requestId: string): { promptTokens: number; completionTokens: number; reasoningTokens: number; totalTokens: number } {
+    const u = s.turnUsage.get(requestId);
+    s.turnUsage.delete(requestId);
+    return {
+      promptTokens: u?.promptTokens ?? 0,
+      completionTokens: u?.completionTokens ?? 0,
+      reasoningTokens: 0,
+      totalTokens: u?.totalTokens ?? 0,
+    };
+  }
+
   private pushAssistantTurn(s: Session, requestId: string, result: AgentResult, sentAt: number, usage?: { promptTokens: number; completionTokens: number; reasoningTokens?: number; totalTokens: number }): void {
     const steps = s.liveSteps.get(requestId);
     s.liveSteps.delete(requestId);
@@ -3148,6 +3189,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       usage: usage ? { promptTokens: usage.promptTokens, completionTokens: usage.completionTokens, reasoningTokens: usage.reasoningTokens } : undefined,
       steps: steps && steps.length ? steps : undefined,
       rationale: rationale && rationale.entries.length ? rationale : undefined,
+      paused: result.paused || undefined,
       workReport: report,
     });
   }
@@ -3188,6 +3230,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       s.liveRationale.delete(executingRequestId);
       s.liveRationaleRaw.delete(executingRequestId);
       s.liveAnswered.delete(executingRequestId);
+      s.turnUsage.delete(executingRequestId);
     }
     this.settlePendingApprovals(s, false); // unblock any command/edit awaiting a click
     this.settlePendingAskUser(s); // unblock any in-chat askUser card
@@ -3361,6 +3404,11 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       // shows "0 in · 0 out" even on successful turns. Feeds the UsageTracker whose
       // before/after diff handleSend reads.
       usageSink: (info) => {
+        const u = s.turnUsage.get(requestId) ?? { promptTokens: 0, completionTokens: 0, totalTokens: 0 };
+        u.promptTokens += info.inputTokens || 0;
+        u.completionTokens += info.outputTokens || 0;
+        u.totalTokens += (info.inputTokens || 0) + (info.outputTokens || 0);
+        s.turnUsage.set(requestId, u);
         this.deps.usage.add({
           prompt_tokens: info.inputTokens,
           completion_tokens: info.outputTokens,
@@ -3679,7 +3727,6 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     if (s.activeRequestId !== m.requestId) { release(); if (this.sessions.has(s.id)) this.setStatus(s.id, 'idle'); return; }
     this.post({ type: 'busy', sessionId: s.id, busy: true });
     try {
-      const before = this.deps.usage.get();
       await s.checkpoints.begin(m.requestId, 'Continue');
       const sentAt = Date.now();
       this.beginInProgressTurn(s, m.requestId);
@@ -3713,13 +3760,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         shown = { ...result, text: proposed.replyText };
       }
       cbk4.settleReasoning();
-      const after = this.deps.usage.get();
-      const usage = {
-        promptTokens: after.promptTokens - before.promptTokens,
-        completionTokens: after.completionTokens - before.completionTokens,
-        reasoningTokens: after.reasoningTokens - before.reasoningTokens,
-        totalTokens: after.totalTokens - before.totalTokens,
-      };
+      const usage = this.takeTurnUsage(s, m.requestId);
       this.persistAgentTurn(s, shown);
       this.pushAssistantTurn(s, m.requestId, shown, sentAt, usage);
       this.rememberWindow(s, result.platform, result.model);

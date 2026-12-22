@@ -316,6 +316,10 @@ export interface TranscriptMessage {
   usage?: { promptTokens: number; completionTokens: number; reasoningTokens?: number };
   /** Tool steps for the "Worked for Ns" disclosure — replayed on re-render. */
   steps?: TranscriptStep[];
+  /** The turn paused itself (step cap / stuck / provider). Persisted so `resumeMode` can be
+   *  derived from the transcript instead of surviving as separate state a revert can strand
+   *  (audit 2026-12-22). */
+  paused?: boolean;
   /** Present on user turns that had one — replayed as attachment chips on re-render
    *  (session switch/reload) and restored to the composer by "Revert to here". */
   attachments?: Attachment[];

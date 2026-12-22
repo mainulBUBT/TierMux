@@ -4818,6 +4818,12 @@ import { handleToolStatus } from './handlers/toolStatus';
         renderAgentTodoBar(); // the checklist bar is per session — show this one's, or nothing
         if (rebuildInPlace) {
           activeThreadEl.innerHTML = '';
+          // A replayed transcript cannot justify a LIVE checklist: "Revert to here" truncates the
+          // turns that owned these tasks, and leaving the bar up made the deleted plan look like
+          // it was still running (audit 2026-12-22).
+          activePaneObj.todoState = null;
+          activePaneObj.planState = null;
+          todoSheet.update(null);
           currentTurn = null;
           targets.clear();
           userTargets.clear();
