@@ -41,6 +41,23 @@ export function safeDecodeUri(value: string): string {
   }
 }
 
+/** Markdown stripped per LINE. `stripMarkdown` funnels everything through cleanText, which
+ *  collapses every whitespace run — so a whole document came out as one enormous line with its
+ *  headings, lists and code blocks welded together (audit 2026-12-22). */
+export function stripMarkdownLines(text: string): string {
+  const lines = text.replace(/\r\n?/g, "\n").split("\n").map((line) => stripMarkdown(line));
+  const out: string[] = [];
+  for (const line of lines) {
+    if (!line) {
+      if (out.length && out[out.length - 1] !== "") out.push("");
+      continue;
+    }
+    out.push(line);
+  }
+  while (out.length && out[out.length - 1] === "") out.pop();
+  return out.join("\n");
+}
+
 export function stripTags(html: string): string {
   return decodeHtmlEntities(html.replace(/<script[^>]*>[\s\S]*?<\/script>/gi, "")
     .replace(/<style[^>]*>[\s\S]*?<\/style>/gi, "")

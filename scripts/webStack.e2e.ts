@@ -12,6 +12,8 @@ import {
 import { resolveLlmsRoute } from '../src/agent/core/tools/network/tiermuxWeb/routing';
 import { decodeHtmlEntities, safeDecodeUri, stripTags, stripMarkdown, cleanSearchSnippet } from '../src/agent/core/tools/network/tiermuxWeb/text';
 import { stripHtml, parseYahooHtml, parseDdgHtml } from '../src/agent/core/tools/network/tiermuxWeb/search-html';
+import { stripMarkdownLines } from '../src/agent/core/tools/network/tiermuxWeb/text';
+import { buildMarkdownCandidates, looksLikeMarkdown, extractMarkdownTitle, normalizeMarkdownContent } from '../src/agent/core/tools/network/tiermuxWeb/markdown';
 import { collectWebSearchResults } from '../src/agent/core/tools/network/tiermuxWeb/search';
 import { searchProviders } from '../src/agent/core/tools/network/tiermuxWeb/providers';
 import type { LlmsDocument } from '../src/agent/core/tools/network/tiermuxWeb/llms';
@@ -111,6 +113,26 @@ async function main() {
   ok('nbsp survives as a space, not a literal', !stripTags('a&nbsp;&nbsp;b').includes('&nbsp;'));
   ok('stripMarkdown leaves title text for the model', stripMarkdown('**Bold** `code` [link](https://x)') === 'Bold code link', stripMarkdown('**Bold** `code` [link](https://x)'));
   ok('a snippet strips its own title prefix', cleanSearchSnippet('Pricing | Acme — plans and billing', 'Pricing | Acme') === 'plans and billing');
+
+  console.log('\n— a fetched markdown page keeps its line structure —');
+  const md = stripMarkdownLines('# Install\n\nRun **this**:\n\n- one\n- two\n\n```sh\nnpm i\n```\n');
+  ok('headings, lists and code survive as separate lines', md.split('\n').length >= 6, JSON.stringify(md));
+  ok('inline markdown is stripped', md.includes('Run this:') && !md.includes('**'), JSON.stringify(md));
+  ok('blank-line runs collapse to one', !/\n\n\n/.test(md));
+  ok('no trailing blank line', md.trimEnd() === md, JSON.stringify(md.slice(-4)));
+  ok('CRLF input is normalized', !stripMarkdownLines('a\r\nb').includes('\r'));
+  // The whole pipeline, as the fetcher runs it: front matter and JSX stripped, lines kept.
+  const doc = normalizeMarkdownContent('---\ntitle: x\n---\n# Install\n\nText with **bold**.\n\n- one\n- two\n');
+  ok('front matter is dropped', !doc.includes('title: x'));
+  ok('the document is not flattened to one line', doc.split('\n').length >= 4, JSON.stringify(doc));
+  ok('a JSX wrapper is unwrapped, keeping its text', normalizeMarkdownContent('<Callout>\n\nKeep me\n\n</Callout>').includes('Keep me'));
+  ok('an HTML comment is dropped', !normalizeMarkdownContent('a\n<!-- hidden -->\nb').includes('hidden'));
+  ok('a .md candidate is tried for a directory root', buildMarkdownCandidates('https://example.com/docs/').includes('https://example.com/docs/index.md'), JSON.stringify(buildMarkdownCandidates('https://example.com/docs/')));
+  ok('both flavour candidates for a bare path', JSON.stringify(buildMarkdownCandidates('https://example.com/docs')) === JSON.stringify(['https://example.com/docs/index.html.md', 'https://example.com/docs.md']));
+  ok('query and hash are dropped from the candidates', buildMarkdownCandidates('https://example.com/a?x=1#y').every((u) => !u.includes('?')));
+  ok('an HTML body is not markdown', !looksLikeMarkdown('<!DOCTYPE html><html><body>' + 'x'.repeat(200)));
+  ok('a short body is not markdown', !looksLikeMarkdown('# hi'));
+  ok('the first H1 is the title', extractMarkdownTitle('intro\n# Real Title\ntext') === 'Real Title');
 
   console.log('\n— a broken percent-escape never throws out of a parser —');
   ok('safeDecodeUri returns the raw value', safeDecodeUri('%E0%A4%A') === '%E0%A4%A');

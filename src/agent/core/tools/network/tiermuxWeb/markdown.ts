@@ -5,7 +5,7 @@ export interface MarkdownDocument {
 }
 
 import { LRUCache, InflightMap } from "./cache";
-import { cleanText, stripMarkdown } from "./text";
+import { cleanText, stripMarkdownLines } from "./text";
 import { safeFetch } from "./fetcher/safe-fetch";
 
 const FETCH_TIMEOUT_MS = 4_000;
@@ -13,14 +13,14 @@ const MIN_CONTENT_LENGTH = 120;
 const markdownCache = new LRUCache<MarkdownDocument>(300, 20 * 60 * 1000);
 const markdownInflight = new InflightMap<MarkdownDocument | null>();
 
-function normalizeMarkdownContent(text: string): string {
+export function normalizeMarkdownContent(text: string): string {
   let out = text;
   const fmMatch = out.match(/^---\s*\n[\s\S]*?\n---\s*\n/);
   if (fmMatch) out = out.slice(fmMatch[0].length);
   out = out.replace(/<[A-Z][A-Za-z0-9]*(\s[^>]*)?>([\s\S]*?)<\/[A-Z][A-Za-z0-9]*>/g, "$2");
   out = out.replace(/<[A-Z][A-Za-z0-9]*(\s[^>]*)?\/>/g, "");
   out = out.replace(/<!--[\s\S]*?-->/g, "");
-  out = stripMarkdown(out);
+  out = stripMarkdownLines(out);
   return out;
 }
 
@@ -38,7 +38,10 @@ export function buildMarkdownCandidates(targetUrl: string): string[] {
   const candidates: string[] = [];
 
   if (pathname.endsWith("/")) {
+    // `.md` sites serve either flavour at a directory root; only asking for the .html.md one
+    // silently missed every `<path>index.md` (audit 2026-12-22).
     candidates.push(`${origin}${pathname}index.html.md`);
+    candidates.push(`${origin}${pathname}index.md`);
   } else if (/\.[a-z0-9]{1,8}$/i.test(pathname)) {
     candidates.push(`${origin}${pathname}.md`);
   } else {
