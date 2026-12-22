@@ -5,6 +5,8 @@
 import { isUrlSafe, checkDownloadRequest, tagExternalContent } from '../src/agent/core/tools/network/tiermuxWeb/security';
 import { isPrivateIp, validateFetchTarget } from '../src/agent/core/tools/network/tiermuxWeb/fetcher/safe-fetch';
 import { fetcherCacheKey } from '../src/agent/core/tools/network/tiermuxWeb/fetcher/http';
+import { fetcherCacheKey as sharedCacheKey } from '../src/agent/core/tools/network/tiermuxWeb/fetcher/types';
+import { stripFeedText } from '../src/agent/core/tools/network/tiermuxWeb/fetcher/rss';
 import {
   normalizeDomainFilter, domainMatches, buildWebSearchUrl, normalizeComparableUrl,
   deriveRouteTargetUrl, isSameSiteUrl, isInternalSearchEngineUrl, normalizeSearchResultUrl,
@@ -103,6 +105,13 @@ async function main() {
   ok('asking for links is a different entry', base !== fetcherCacheKey('https://example.com/a', { extractLinks: true }));
   ok('a different length limit is a different entry', base !== fetcherCacheKey('https://example.com/a', { maxContentLength: 1000 }));
   ok('the URL is part of it', base !== fetcherCacheKey('https://example.com/b'));
+  // Every fetcher must key the same way, or a length-capped body leaks across callers.
+  ok('all fetchers share one key', fetcherCacheKey === sharedCacheKey);
+
+  console.log('\n— feed text is decoded, not handed over raw —');
+  ok('numeric entities in a title decode', stripFeedText('&ldquo;News&#8230;&rdquo; &#x27;x&#x27;') === '“News…” \'x\'', stripFeedText('&ldquo;News&#8230;&rdquo; &#x27;x&#x27;'));
+  ok('CDATA markup is stripped', stripFeedText('<![CDATA[<p>Hi</p>]]>') === 'Hi');
+  ok('feed whitespace collapses', stripFeedText('a\n\n b') === 'a b');
 
   console.log('\n— scraped text is decoded, not shown as &amp;#x27; —');
   ok('named entities decode', decodeHtmlEntities('a &amp; b &lt;tag&gt; &quot;q&quot; &rsquo;s') === 'a & b <tag> "q" ’s');

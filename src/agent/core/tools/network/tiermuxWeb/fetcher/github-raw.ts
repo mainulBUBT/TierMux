@@ -1,5 +1,5 @@
 import type { Fetcher, FetcherResult, FetcherOptions, FetcherSource } from "./types";
-import { DEFAULT_FETCHER_OPTIONS, truncateContent } from "./types";
+import { DEFAULT_FETCHER_OPTIONS, truncateContent, fetcherCacheKey } from "./types";
 import { LRUCache, InflightMap } from "../cache";
 import { safeFetch } from "./safe-fetch";
 
@@ -100,7 +100,7 @@ export const githubRawFetcher: Fetcher = {
     const rawUrls = toRawUrl(url);
     if (rawUrls.length === 0) return null;
 
-    const cacheKey = rawUrls[0];
+    const cacheKey = fetcherCacheKey(rawUrls[0], { maxContentLength });
     const cached = cache.get(cacheKey);
     if (cached) return cached;
 
@@ -111,11 +111,15 @@ export const githubRawFetcher: Fetcher = {
         try {
           const ctrl = new AbortController();
           const timer = setTimeout(() => ctrl.abort(), timeout);
-          const res = await safeFetch(rawUrl, {
-            signal: ctrl.signal,
-            headers: { "User-Agent": "TierMux/1.0" },
-          });
-          clearTimeout(timer);
+          let res: Response;
+          try {
+            res = await safeFetch(rawUrl, {
+              signal: ctrl.signal,
+              headers: { "User-Agent": "TierMux/1.0" },
+            });
+          } finally {
+            clearTimeout(timer);
+          }
 
           if (!res.ok) continue;
 

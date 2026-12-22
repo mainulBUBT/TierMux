@@ -1,5 +1,6 @@
 import type { Fetcher, FetcherResult, FetcherOptions, FetcherSource } from "./types";
-import { DEFAULT_FETCHER_OPTIONS, truncateContent } from "./types";
+import { DEFAULT_FETCHER_OPTIONS, truncateContent, fetcherCacheKey } from "./types";
+import { decodeHtmlEntities } from "../text";
 import { LRUCache, InflightMap } from "../cache";
 import { safeFetch } from "./safe-fetch";
 
@@ -8,14 +9,20 @@ const inflight = new InflightMap<FetcherResult | null>();
 
 const FEED_PATHS = ["/feed.xml", "/rss.xml", "/atom.xml", "/feed/", "/rss/", "/index.xml"];
 
-function stripTags(xml: string): string {
-  return xml.replace(/<[^>]+>/g, " ").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, "\"").replace(/&#39;/g, "'").replace(/\s+/g, " ").trim();
+/** Feed titles carry numeric entities (`&#8230;`, `&#x27;`) that the hand-rolled five-entity
+ *  decode missed, so they reached the model literally (audit 2026-12-22). */
+export function stripFeedText(xml: string): string {
+  // A CDATA-wrapped description keeps its `]]>` tail once the tags are gone, so snippets came
+  // out as "]]> Hi" (audit 2026-12-22).
+  return decodeHtmlEntities(
+    xml.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim(),
+  );
 }
 
 function extractFeedTitle(xml: string): string {
   const match = xml.match(/<title[^>]*><!\[CDATA\[([\s\S]*?)\]\]><\/title>/)
     || xml.match(/<title[^>]*>([\s\S]*?)<\/title>/);
-  return match ? stripTags(match[1]).slice(0, 100) : "";
+  return match ? stripFeedText(match[1]).slice(0, 100) : "";
 }
 
 function extractFeedItems(xml: string): { title: string; url: string; snippet: string }[] {
@@ -32,9 +39,9 @@ function extractFeedItems(xml: string): { title: string; url: string; snippet: s
       || block.match(/<content[^>]*><!\[CDATA\[([\s\S]*?)\]\]><\/content>/);
 
     return {
-      title: titleMatch ? stripTags(titleMatch[1]).slice(0, 120) : "",
+      title: titleMatch ? stripFeedText(titleMatch[1]).slice(0, 120) : "",
       url: linkMatch ? linkMatch[1] : "",
-      snippet: descMatch ? stripTags(descMatch[1]).slice(0, 300) : "",
+      snippet: descMatch ? stripFeedText(descMatch[1]).slice(0, 300) : "",
     };
   }).filter((item) => item.title || item.url);
 }
@@ -63,7 +70,8 @@ export const rssFetcher: Fetcher = {
     const maxContentLength = opts?.maxContentLength ?? DEFAULT_FETCHER_OPTIONS.maxContentLength;
     const timeout = opts?.timeout ?? DEFAULT_FETCHER_OPTIONS.timeout;
 
-    const cached = cache.get(url);
+    const cacheKey = fetcherCacheKey(url, { maxContentLength });
+    const cached = cache.get(cacheKey);
     if (cached) return cached;
 
     // Try the URL as given first (it may already point directly at a feed,
@@ -79,18 +87,22 @@ export const rssFetcher: Fetcher = {
       }
     })].filter(Boolean).filter((c, i, arr) => arr.indexOf(c) === i);
 
-    return inflight.getOrSet(url, async () => {
+    return inflight.getOrSet(cacheKey, async () => {
       const start = Date.now();
 
       for (const feedUrl of candidates) {
         try {
           const ctrl = new AbortController();
           const timer = setTimeout(() => ctrl.abort(), timeout);
-          const res = await safeFetch(feedUrl, {
-            signal: ctrl.signal,
-            headers: { Accept: "application/rss+xml, application/atom+xml, text/xml, */*" },
-          });
-          clearTimeout(timer);
+          let res: Response;
+          try {
+            res = await safeFetch(feedUrl, {
+              signal: ctrl.signal,
+              headers: { Accept: "application/rss+xml, application/atom+xml, text/xml, */*" },
+            });
+          } finally {
+            clearTimeout(timer);
+          }
 
           if (!res.ok) continue;
 
@@ -120,7 +132,7 @@ export const rssFetcher: Fetcher = {
             ms,
           };
 
-          cache.set(url, result);
+          cache.set(cacheKey, result);
           return result;
         } catch {
           continue;

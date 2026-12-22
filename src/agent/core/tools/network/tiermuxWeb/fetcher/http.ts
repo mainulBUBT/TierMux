@@ -1,5 +1,7 @@
 import type { Fetcher, FetcherResult, FetcherOptions, FetcherSource } from "./types";
-import { DEFAULT_FETCHER_OPTIONS, truncateContent } from "./types";
+import { DEFAULT_FETCHER_OPTIONS, truncateContent, fetcherCacheKey } from "./types";
+
+export { fetcherCacheKey };
 import { LRUCache, InflightMap } from "../cache";
 import { TIERMUXWEB_CONFIG } from "../config";
 import { safeFetch } from "./safe-fetch";
@@ -22,17 +24,6 @@ type JSDOMConstructor = new (html: string) => { window: { document: DomDocument 
 const cache = new LRUCache<FetcherResult>(TIERMUXWEB_CONFIG.cacheMaxEntries, TIERMUXWEB_CONFIG.cacheTTL);
 const inflight = new InflightMap<FetcherResult | null>();
 
-/** The cache/inflight key. Both options change the RESULT (links present or not, content cut to
- *  a different length), so keying on the bare URL served a link-less body to a later browse that
- *  asked for links (audit 2026-12-22). */
-export function fetcherCacheKey(
-  url: string,
-  opts: { extractLinks?: boolean; maxContentLength?: number } = {},
-): string {
-  const links = (opts.extractLinks ?? DEFAULT_FETCHER_OPTIONS.extractLinks) ? 1 : 0;
-  const max = opts.maxContentLength ?? DEFAULT_FETCHER_OPTIONS.maxContentLength;
-  return `${url}|links:${links}|max:${max}`;
-}
 
 const MAX_BODY_BYTES = 2 * 1024 * 1024;
 const BODY_READ_TIMEOUT_MS = 15_000;

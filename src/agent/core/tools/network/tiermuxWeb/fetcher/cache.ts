@@ -1,5 +1,5 @@
 import type { Fetcher, FetcherResult, FetcherOptions, FetcherSource } from "./types";
-import { DEFAULT_FETCHER_OPTIONS, truncateContent } from "./types";
+import { DEFAULT_FETCHER_OPTIONS, truncateContent, fetcherCacheKey } from "./types";
 import { LRUCache } from "../cache";
 import { stripTags } from "../text";
 import { safeFetch } from "./safe-fetch";
@@ -33,7 +33,8 @@ export const cacheFetcher: Fetcher = {
     const maxContentLength = opts?.maxContentLength ?? DEFAULT_FETCHER_OPTIONS.maxContentLength;
     const timeout = opts?.timeout ?? DEFAULT_FETCHER_OPTIONS.timeout;
 
-    const cached = cache.get(url);
+    const key = fetcherCacheKey(url, { maxContentLength });
+    const cached = cache.get(key);
     if (cached) return cached;
 
     const start = Date.now();
@@ -42,13 +43,17 @@ export const cacheFetcher: Fetcher = {
     try {
       const ctrl = new AbortController();
       const timer = setTimeout(() => ctrl.abort(), timeout);
-      const res = await safeFetch(archiveUrl, {
-        signal: ctrl.signal,
-        headers: {
-          "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
-        },
-      });
-      clearTimeout(timer);
+      let res: Response;
+      try {
+        res = await safeFetch(archiveUrl, {
+          signal: ctrl.signal,
+          headers: {
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+          },
+        });
+      } finally {
+        clearTimeout(timer); // an SSRF/network throw used to leave the timer armed
+      }
 
       if (!res.ok) return null;
 
@@ -71,7 +76,7 @@ export const cacheFetcher: Fetcher = {
         ms,
       };
 
-      cache.set(url, result);
+      cache.set(key, result);
       return result;
     } catch {
       return null;

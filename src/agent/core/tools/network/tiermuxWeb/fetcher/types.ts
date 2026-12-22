@@ -46,6 +46,18 @@ export const DEFAULT_FETCHER_OPTIONS: Required<FetcherOptions> = {
   timeout: 7000,
 };
 
+/** Cache/inflight key for a fetch. Every option that changes the RESULT belongs in the key —
+ *  keying on the bare URL served a link-less, length-capped body to a later call that asked for
+ *  more (audit 2026-12-22). */
+export function fetcherCacheKey(
+  url: string,
+  opts: { extractLinks?: boolean; maxContentLength?: number } = {},
+): string {
+  const links = (opts.extractLinks ?? DEFAULT_FETCHER_OPTIONS.extractLinks) ? 1 : 0;
+  const max = opts.maxContentLength ?? DEFAULT_FETCHER_OPTIONS.maxContentLength;
+  return `${url}|links:${links}|max:${max}`;
+}
+
 export function truncateContent(text: string, maxLength: number): string {
   if (text.length <= maxLength) return text;
 
