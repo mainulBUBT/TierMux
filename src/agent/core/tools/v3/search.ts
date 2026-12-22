@@ -12,6 +12,7 @@ import * as fsp from 'fs/promises';
 import { resolveWorkspacePath } from '../resolvePath';
 import { capToolOutput } from '../capOutput';
 import { effectiveRootUri, peekWorkspaceRoot } from '../workspaceRoot';
+import { utf8Stream } from '../../../../util/utf8Stream';
 
 const LIST_MAX_CHARS = 10_000;
 const GLOB_MAX_RESULTS = 200;
@@ -139,9 +140,11 @@ export async function runRipgrep(rgArgs: string[], cwd: string, signal?: AbortSi
       child.kill();
       done(() => reject(new Error(`grep timed out after ${GREP_TIMEOUT_MS}ms.`)));
     }, GREP_TIMEOUT_MS);
+    const outUtf8 = utf8Stream();
+    const errUtf8 = utf8Stream();
     child.stdout.on('data', (d: Buffer) => {
       if (capped) return;
-      buf += d.toString();
+      buf += outUtf8.write(d);
       // Stop rg the moment the cap is reached. Before this it kept scanning the whole
       // tree with its output discarded, until it finished or the 15s timer fired — and
       // the timer REJECTED, throwing away the 20KB already in hand. `context` made that
@@ -152,9 +155,10 @@ export async function runRipgrep(rgArgs: string[], cwd: string, signal?: AbortSi
         child.kill();
       }
     });
-    child.stderr.on('data', (d: Buffer) => { if (err.length < GREP_MAX_OUTPUT) err += d.toString(); });
+    child.stderr.on('data', (d: Buffer) => { if (err.length < GREP_MAX_OUTPUT) err += errUtf8.write(d); });
     child.on('error', (e) => done(() => reject(e)));
     child.on('close', (code) => done(() => {
+      buf += outUtf8.end();
       // A capped run was killed by us: the buffer IS the result. Otherwise rg's exit
       // codes are 0 = matches, 1 = none, 2 = SOME path errored — and 2 arrives with the
       // matches it did find still on stdout (one chmod-000 dir, a dangling symlink, a

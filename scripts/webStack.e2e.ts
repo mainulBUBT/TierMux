@@ -7,11 +7,13 @@ import { isPrivateIp, validateFetchTarget } from '../src/agent/core/tools/networ
 import { fetcherCacheKey } from '../src/agent/core/tools/network/tiermuxWeb/fetcher/http';
 import { fetcherCacheKey as sharedCacheKey } from '../src/agent/core/tools/network/tiermuxWeb/fetcher/types';
 import { stripFeedText } from '../src/agent/core/tools/network/tiermuxWeb/fetcher/rss';
+import { utf8Stream, decodeUtf8Chunks } from '../src/util/utf8Stream';
 import {
   normalizeDomainFilter, domainMatches, buildWebSearchUrl, normalizeComparableUrl,
   deriveRouteTargetUrl, isSameSiteUrl, isInternalSearchEngineUrl, normalizeSearchResultUrl,
 } from '../src/agent/core/tools/network/tiermuxWeb/url';
 import { resolveLlmsRoute } from '../src/agent/core/tools/network/tiermuxWeb/routing';
+import { parseLlmsTxt, buildLlmsCandidates, findRelevantLlmsLinks } from '../src/agent/core/tools/network/tiermuxWeb/llms';
 import { decodeHtmlEntities, safeDecodeUri, stripTags, stripMarkdown, cleanSearchSnippet } from '../src/agent/core/tools/network/tiermuxWeb/text';
 import { stripHtml, parseYahooHtml, parseDdgHtml } from '../src/agent/core/tools/network/tiermuxWeb/search-html';
 import { stripMarkdownLines } from '../src/agent/core/tools/network/tiermuxWeb/text';
@@ -143,6 +145,18 @@ async function main() {
   ok('a short body is not markdown', !looksLikeMarkdown('# hi'));
   ok('the first H1 is the title', extractMarkdownTitle('intro\n# Real Title\ntext') === 'Real Title');
 
+  console.log('\n— child-process output is decoded across chunk boundaries —');
+  const check = Buffer.from('✓ check — café 🚀', 'utf8');
+  const oneByteAtATime = [...check].map((b) => Buffer.from([b]));
+  ok('a multi-byte char split across chunks survives', decodeUtf8Chunks(oneByteAtATime) === '✓ check — café 🚀', JSON.stringify(decodeUtf8Chunks(oneByteAtATime)));
+  const splitMidChar = [check.subarray(0, 2), check.subarray(2)];
+  ok('a chunk boundary inside a character is held, not replaced', decodeUtf8Chunks(splitMidChar) === '✓ check — café 🚀', JSON.stringify(decodeUtf8Chunks(splitMidChar)));
+  ok('whole-UTF8 never contains the replacement character', !decodeUtf8Chunks(splitMidChar).includes('\uFFFD'));
+  const stream = utf8Stream();
+  ok('incremental writes reassemble the text', stream.write(check.subarray(0, 5)) + stream.write(check.subarray(5)) + stream.end() === '✓ check — café 🚀');
+  ok('string chunks pass through untouched', utf8Stream().write('already text') === 'already text');
+  ok('ascii is unchanged', decodeUtf8Chunks([Buffer.from('plain '), Buffer.from('ascii')]) === 'plain ascii');
+
   console.log('\n— a broken percent-escape never throws out of a parser —');
   ok('safeDecodeUri returns the raw value', safeDecodeUri('%E0%A4%A') === '%E0%A4%A');
   ok('safeDecodeUri decodes the normal case', safeDecodeUri('https%3A%2F%2Fexample.com%2F') === 'https://example.com/');
@@ -176,6 +190,38 @@ async function main() {
     searchProviders.marginalia.fetch = realMarginalia;
     searchProviders.duckduckgo.fetch = realDdg;
   }
+
+  console.log('\n— llms.txt is parsed the way the spec writes it —');
+  const SRC = 'https://example.com/llms.txt';
+  const sample = [
+    '# Acme', '', '> Acme is a widget API.', '',
+    'Intro paragraph about widgets.', '',
+    '## Docs', '', '- [Quickstart](/docs/quick.md): five minutes to a widget', '- [API Reference](https://example.com/docs/api): every endpoint', '',
+    '## Optional', '', '- [Changelog](/changelog.md)', '',
+  ].join('\n');
+  const p1 = parseLlmsTxt(sample, SRC);
+  ok('a document with an H1 parses', p1 !== null);
+  ok('the H1 is the title', p1?.title === 'Acme');
+  ok('the quote is the summary', p1?.summary === 'Acme is a widget API.');
+  ok('intro prose is kept', (p1?.introNotes.join(' ') || '').includes('Intro paragraph'));
+  ok('two sections', p1?.sections.length === 2, JSON.stringify(p1?.sections.map((x) => x.title)));
+  ok('a relative link resolves against the llms.txt URL', p1?.sections[0].links[0].url === 'https://example.com/docs/quick.md', p1?.sections[0].links[0].url);
+  ok('the note after the link is kept', p1?.sections[0].links[0].note === 'five minutes to a widget');
+  ok('an absolute link is untouched', p1?.sections[0].links[1].url === 'https://example.com/docs/api');
+  ok('"Optional" marks the section', p1?.sections[1].optional === true && p1?.sections[0].optional === false);
+  ok('no H1 means no document', parseLlmsTxt('## Docs\n\n- [x](https://example.com/x)', SRC) === null);
+  ok('CRLF parses the same', JSON.stringify(parseLlmsTxt(sample.replace(/\n/g, '\r\n'), SRC)) === JSON.stringify(p1));
+  const dup = parseLlmsTxt('# T\n\n## S\n\n- [A](https://example.com/a)\n- [A again](https://example.com/a)', SRC);
+  ok('the same URL is not listed twice', dup?.sections[0].links.length === 1);
+  const relBullet = parseLlmsTxt('# T\n\n## S\n\n- /docs/api.md: the API', SRC);
+  ok('a bare relative path becomes a link', relBullet?.sections[0].links[0]?.url === 'https://example.com/docs/api.md', JSON.stringify(relBullet?.sections[0]));
+  const noteBullet = parseLlmsTxt('# T\n\n## S\n\n- just a note, no link', SRC);
+  ok('a link-less bullet is a note, not a phantom link', (noteBullet?.sections[0].links.length ?? -1) === 0 && noteBullet!.sections[0].notes.length === 1);
+  const noSection = parseLlmsTxt('# T\n\n- [A](https://example.com/a)', SRC);
+  ok('a top-level link list gets a section', noSection?.sections[0]?.title === 'Links', JSON.stringify(noSection?.sections.map((x) => x.title)));
+  ok('llms.txt is probed at the site root and each directory', JSON.stringify(buildLlmsCandidates('https://example.com/a/b')) === JSON.stringify(['https://example.com/a/b/llms.txt', 'https://example.com/a/b/llms-full.txt', 'https://example.com/a/llms.txt', 'https://example.com/a/llms-full.txt', 'https://example.com/llms.txt', 'https://example.com/llms-full.txt']), JSON.stringify(buildLlmsCandidates('https://example.com/a/b')));
+  const opts = findRelevantLlmsLinks(p1!, 'changelog', { includeOptional: false });
+  ok('optional sections can be excluded from routing', opts.every((l) => !l.optional), JSON.stringify(opts.map((l) => l.url)));
 
   console.log('\n— llms.txt routing only reroutes on genuine query relevance —');
   const llms: LlmsDocument = {

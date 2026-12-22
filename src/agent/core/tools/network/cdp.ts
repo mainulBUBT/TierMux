@@ -12,6 +12,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { killTree } from '../shell';
+import { utf8Stream, type Utf8Stream } from '../../../../util/utf8Stream';
 
 export interface CdpEvent {
   method: string;
@@ -66,6 +67,8 @@ export class CdpPipeClient {
   private pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
   private handlers = new Map<string, Set<EventHandler>>();
   private buf = '';
+  /** Per-stream decoder: a frame boundary can fall inside a multi-byte character. */
+  private readonly utf8: Utf8Stream = utf8Stream();
   private dead: Error | undefined;
   private readonly userDataDir: string;
 
@@ -103,7 +106,7 @@ export class CdpPipeClient {
   /** NUL-terminated JSON both ways. One data event can carry several messages or half of one —
    *  buffer, split on the terminator, keep the remainder for the next chunk. */
   private onBytes(d: Buffer): void {
-    this.buf += d.toString();
+    this.buf += this.utf8.write(d);
     let nul: number;
     while ((nul = this.buf.indexOf('\0')) >= 0) {
       const frame = this.buf.slice(0, nul);

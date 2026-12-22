@@ -13,6 +13,7 @@
 
 import { spawn, type ChildProcess } from 'child_process';
 import { killTree } from './shell';
+import { utf8Stream } from '../../../util/utf8Stream';
 
 export const MAX_BACKGROUND_TASKS = 3;
 /** Finished tasks kept for reading after they exit; older ones are dropped (the map was unbounded). */
@@ -111,8 +112,9 @@ export class BackgroundTaskRegistry {
       this.changed();
       return { task };
     }
+    const utf8 = utf8Stream();
     const append = (d: Buffer): void => {
-      task.buffer += d.toString();
+      task.buffer += utf8.write(d);
       if (task.buffer.length > RING_CAP + RING_SLACK) {
         const cut = task.buffer.length - RING_CAP;
         task.buffer = task.buffer.slice(cut);
