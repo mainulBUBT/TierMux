@@ -668,6 +668,47 @@ async function main() {
     ok('53. keyed reasoning lanes keep the historical medium when effort is unset', wireEffort(r3.bodies[0] ?? '') === 'medium', wireEffort(r3.bodies[0] ?? ''));
   }
 
+  console.log('— a resumed session on a CUSTOM endpoint dials WITH its key (audit 2026-12-22) —');
+  {
+    // getApiKeysFor('custom') with no modelId returns [''] (picker.ts), so the session-sticky
+    // seed dialled the endpoint unauthenticated, took a 401, reported a spurious failover and
+    // then re-dialled the SAME model with the real key — on every step of every later turn.
+    const CUSTOM = 'c_h4::local-slow';
+    const customSources = (() => {
+      const base = makeSources([entry('custom', CUSTOM, 0)]) as unknown as Record<string, unknown>;
+      base.secrets = {
+        getKeys: async () => [],
+        getCustomModelKey: async () => 'sk-custom',
+        getCustomKey: async () => 'sk-custom',
+        getCloudflareAccountId: async () => undefined,
+        isToolIncompatible: () => false,
+      };
+      return base as unknown as Parameters<typeof setModelSources>[0];
+    })();
+    setModelSources(customSources);
+    const auths: string[] = [];
+    const prevFetch = globalThis.fetch;
+    globalThis.fetch = (async (_u: unknown, init?: { body?: string; headers?: Record<string, string> }) => {
+      const h = (init?.headers ?? {}) as Record<string, string>;
+      auths.push(h.authorization ?? h.Authorization ?? '');
+      const model = (JSON.parse(init?.body ?? '{}') as { model?: string }).model ?? '?';
+      return new Response(JSON.stringify({
+        id: 'x', object: 'chat.completion', model,
+        choices: [{ index: 0, message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }],
+        usage: { prompt_tokens: 1, completion_tokens: 1 },
+      }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }) as typeof fetch;
+    try {
+      const sid = 'conv-custom-key';
+      await createRouterProvider({ taskKind: 'chat', sessionId: sid, pinnedModel: `custom::${CUSTOM}` }).doGenerate(step());
+      auths.length = 0;
+      // A NEW turn of the same conversation: this one resumes from the session-sticky seed.
+      await createRouterProvider({ taskKind: 'chat', sessionId: sid }).doGenerate(step());
+    } finally { globalThis.fetch = prevFetch; }
+    ok('54. a resumed custom-endpoint session sends its key and dials ONCE',
+      auths.length === 1 && auths.every((a) => a.includes('sk-custom')), JSON.stringify(auths));
+  }
+
   globalThis.fetch = realFetch;
   console.log(bad === 0 ? '\nALL PASS' : `\n${bad} FAILED`);
   process.exit(bad === 0 ? 0 : 1);

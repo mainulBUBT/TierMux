@@ -1036,8 +1036,12 @@ export async function runTurn(_router: unknown, opts: AgentOpts): Promise<AgentR
   // The carve-out that keeps plan mode able to ANSWER a question instead of being forced into
   // a plan. Interrogatives, a trailing "?", and phrases that cannot be a build request ("give me
   // an example of…", 2026-09-01) — "give me" alone IS work ("give me a dark mode toggle").
+  // The `m` flag made `$` line-local, so ANY earlier line ending in "?" (e.g. "Why does it
+  // fail?\nFix it") classified a build request as a question and suppressed the plan-gap nudge
+  // in plan mode — the turn ended with no plan (audit 2026-12-22). The whole message must END on
+  // the question.
   const looksLikeQuestion = !!lastUserText
-    && (/\?\s*$/m.test(lastUserText)
+    && (/\?\s*$/.test(lastUserText)
       || /^(how|what|why|when|who|which|explain|tell me|describe|review)\b/i.test(lastUserText.trim())
       || /\b(an? example of|examples? of|the difference between|compare\b|walk me through|summar(?:y of|ise|ize))\b/i.test(lastUserText));
   const replyEmpty = outcome.text.trim().length === 0;
@@ -1184,6 +1188,15 @@ export async function runTurn(_router: unknown, opts: AgentOpts): Promise<AgentR
   // a command that cannot run (`ok: null`) is "no signal", never a failure.
   let verifyOutcome: AgentResult['verifyOutcome'];
   let verifyCmd: string | undefined;
+  // VERDICT FRESHNESS (audit 2026-12-22). The verify gate runs FIRST, and the audit / review /
+  // lint fix passes below can edit files AFTER it — so `verifyOutcome` described a tree that no
+  // longer existed while the report still rendered "✅ Verified — `<cmd>` passed" (live shape:
+  // the reviewer returns FINDINGS, its fix pass breaks the build, the card says verified). Any
+  // fix pass that appends a mutating tool call arms exactly ONE re-run of the same command, so
+  // the verdict always describes the final tree. Mechanical: the trigger is a tool call.
+  let mutatedAfterVerify = false;
+  const mutatingCall = (msgs: ModelMessage[]): boolean =>
+    changedFilesFrom(toChatMessages(msgs)).length > 0;
   let verifyAvailable = false;
   let fixRounds = 0;
   const mutated = changedFilesFrom(toChatMessages(outcome.responseMessages));
@@ -1254,21 +1267,35 @@ export async function runTurn(_router: unknown, opts: AgentOpts): Promise<AgentR
       const verdict = audit.summary.trim();
       const firstLine = verdict.replace(/^[*#_\s\-]+/, '');
       const incomplete = /^INCOMPLETE\b/i.test(firstLine);
-      auditOutcome = incomplete ? 'incomplete' : 'verified';
-      diagLog('engine.audit', `${completedTodos.length} completed todo(s) → ${auditOutcome}`);
-      if (incomplete && !opts.abortSignal?.aborted) {
-        const beforeAudit = outcome.text;
-        await runPass([
-          ...modelMessages,
-          ...outcome.responseMessages,
-          {
-            role: 'user',
-            content: 'A read-only check of the workspace could not find evidence for work you marked complete. '
-              + 'Finish it now, or — if the check is wrong and the work IS there — say where in one line and stop. '
-              + `Do not restart the task or re-plan.\n\n${verdict.slice(0, 2_000)}`,
-          },
-        ]).consumeStream({ onError: passError('auditFix') }).then(settleUnsettled, (e: unknown) => { settleUnsettled(); throw e; });
-        keepSummary(beforeAudit);
+      // NO VERDICT IS NOT A CLEAN VERDICT (audit 2026-12-22). A sub-agent whose provider call
+      // died returns summary 'Sub-agent investigation stopped early: …' with stepsCount 0
+      // (subagent.ts) — the old code read any non-INCOMPLETE text as 'verified', so the work
+      // report claimed independent verification that never happened. The review gate below
+      // already treats a missing verdict as "gate skipped"; this is the same rule.
+      if (audit.stepsCount === 0) {
+        diagLog('engine.audit', 'audit sub-agent ran no steps (provider failure) — no verdict');
+      } else if (incomplete) {
+        auditOutcome = 'incomplete';
+        diagLog('engine.audit', `${completedTodos.length} completed todo(s) → incomplete`);
+        if (!opts.abortSignal?.aborted) {
+          const beforeAuditLen = outcome.responseMessages.length;
+          const beforeAudit = outcome.text;
+          await runPass([
+            ...modelMessages,
+            ...outcome.responseMessages,
+            {
+              role: 'user',
+              content: 'A read-only check of the workspace could not find evidence for work you marked complete. '
+                + 'Finish it now, or — if the check is wrong and the work IS there — say where in one line and stop. '
+                + `Do not restart the task or re-plan.\n\n${verdict.slice(0, 2_000)}`,
+            },
+          ]).consumeStream({ onError: passError('auditFix') }).then(settleUnsettled, (e: unknown) => { settleUnsettled(); throw e; });
+          keepSummary(beforeAudit);
+          if (mutatingCall(outcome.responseMessages.slice(beforeAuditLen))) mutatedAfterVerify = true;
+        }
+      } else {
+        auditOutcome = 'verified';
+        diagLog('engine.audit', `${completedTodos.length} completed todo(s) → verified`);
       }
     } catch {
       // The audit is best-effort: it must never lose the turn's real work.
@@ -1315,6 +1342,7 @@ export async function runTurn(_router: unknown, opts: AgentOpts): Promise<AgentR
         reviewOutcome = 'findings';
         diagLog('engine.review', `${reviewFiles.length} changed file(s) → findings, one fix pass`);
         if (!opts.abortSignal?.aborted) {
+          const beforeReviewLen = outcome.responseMessages.length;
           const beforeReview = outcome.text;
           await runPass([
             ...modelMessages,
@@ -1327,6 +1355,7 @@ export async function runTurn(_router: unknown, opts: AgentOpts): Promise<AgentR
             },
           ]).consumeStream({ onError: passError('reviewFix') }).then(settleUnsettled, (e: unknown) => { settleUnsettled(); throw e; });
           keepSummary(beforeReview);
+          if (mutatingCall(outcome.responseMessages.slice(beforeReviewLen))) mutatedAfterVerify = true;
         }
       } else {
         diagLog('engine.review', `${reviewFiles.length} changed file(s) → no verdict, gate skipped`);
@@ -1355,6 +1384,7 @@ export async function runTurn(_router: unknown, opts: AgentOpts): Promise<AgentR
       while (run.ok === false && lintRounds < maxLintRounds && !opts.abortSignal?.aborted) {
         lintRounds++;
         diagLog('engine.lintFix', `round ${lintRounds}/${maxLintRounds} — feeding the findings back`);
+        const beforeLintFixLen = outcome.responseMessages.length;
         const beforeLintFix = outcome.text;
         try {
           await runPass([
@@ -1377,11 +1407,20 @@ export async function runTurn(_router: unknown, opts: AgentOpts): Promise<AgentR
           break; // a failed lint round must not lose the turn's real work
         }
         keepSummary(beforeLintFix);
+        if (mutatingCall(outcome.responseMessages.slice(beforeLintFixLen))) mutatedAfterVerify = true;
         run = await runLintCommand(lint.command, opts.abortSignal);
         diagLog('engine.lint', `after fix round ${lintRounds}: ${run.ok === null ? 'no signal' : run.ok ? 'clean' : 'still failing'}`);
       }
       lintOutcome = run.ok === true ? 'passed' : run.ok === false ? 'failed' : undefined;
     }
+  }
+
+  // VERDICT FRESHNESS — one re-run so `verifyOutcome` describes the tree the report ships with.
+  // Only when the first run produced a verdict and a later fix pass actually edited something.
+  if (mutatedAfterVerify && verifyCmd && (verifyOutcome === 'passed' || verifyOutcome === 'failed') && !opts.abortSignal?.aborted) {
+    const again = await runVerifyCommand(verifyCmd, opts.abortSignal);
+    diagLog('engine.verify', `re-run after a later fix pass: \`${verifyCmd}\` → ${again.ok === null ? 'could not run' : again.ok ? 'passed' : 'FAILED'}`);
+    if (again.ok !== null) verifyOutcome = again.ok ? 'passed' : 'failed';
   }
 
   // Steer residue from a later pass: keep in history (next turn sees it), never drop silently.
@@ -1415,7 +1454,10 @@ export async function runTurn(_router: unknown, opts: AgentOpts): Promise<AgentR
     toolTally: [...toolEvents.reduce((m, e) => (
       e.state === 'done' || e.state === 'error' ? m.set(e.name, (m.get(e.name) ?? 0) + 1) : m
     ), new Map<string, number>())].map(([name, count]) => ({ name, count })),
-    stopReason: stopReason ?? outcome.finishReason,
+    // Only a REAL early stop (stuck / budget / provider cut) is a stop reason — stamping a
+    // normal turn's finishReason ('stop') made the untested-turn copy always claim "the run
+    // ended before the final check could run" (audit 2026-12-22).
+    stopReason: stopReason ?? (outcome.finishReason === 'stop' || outcome.finishReason === 'unknown' ? '' : outcome.finishReason),
     telemetry: {
       model: served.platform && served.model ? `${served.platform}/${served.model}` : 'unknown',
       taskKind,

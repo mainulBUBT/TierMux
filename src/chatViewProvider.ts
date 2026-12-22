@@ -2250,6 +2250,11 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     s.activeRequestId = m.requestId;
     const signal = tokenToAbortSignal(s.cancel.token);
     const release = await this.acquireRunSlot(s.id);
+    // Same supersession guard as every other runner (handleSend / handleResume /
+    // executePlanRun) — this one was missing (audit 2026-12-22). stopRun() RESOLVES a queued
+    // entry instead of rejecting it, so acquire returns normally and without this the whole
+    // batch ran to completion and appended its report to history after the user pressed Stop.
+    if (s.activeRequestId !== m.requestId) { release(); if (this.sessions.has(s.id)) this.setStatus(s.id, 'idle'); return; }
     const sentAt = Date.now();
     this.post({ type: 'busy', sessionId: s.id, busy: true });
     try {
@@ -2509,7 +2514,13 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
           s.transcript.pop();
           if (this.sessions.has(s.id)) this.setStatus(s.id, 'idle');
           this.post({ type: 'busy', sessionId: s.id, busy: false });
-          release();
+          // Release EXACTLY ONCE — the finally below owns it (audit 2026-12-22). Calling it here
+          // too started a SECOND queued session from one freed slot, because release() shifts
+          // AND resolves the next waiter; and activeRequestId still named this turn, so the
+          // finally committed a checkpoint, flipped the status to 'finished' and toasted
+          // "X finished." for a turn that never ran. Clearing it makes the finally skip that
+          // whole post-run block.
+          s.activeRequestId = undefined;
           return;
         }
       }
@@ -2852,9 +2863,12 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       s.pendingPlanWork = undefined;
       s.pendingPlanFile = undefined;
       s.planDecisions = [];
-      for (const c of s.cards) {
-        if (c.type === 'planProposed' && c.requestId === m.requestId) (c as { discarded?: boolean }).discarded = true;
-      }
+      // The webview used to send a FRESH id here, so this matched no card and the
+      // planDiscarded note (matched by the TURN's requestId) rendered nowhere — while the card
+      // stayed in s.cards and postLiveRunState re-posted it after every reload, leaving a
+      // discarded plan executable (audit 2026-12-22). The webview now sends the turn's id;
+      // removeCards keeps it from coming back.
+      this.removeCards(s, (c) => c.type === 'planProposed' && c.requestId === m.requestId);
       this.post({ type: 'planDiscarded', sessionId: s.id, requestId: m.requestId });
       return;
     }
@@ -3166,6 +3180,15 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     // The run's own finally is skipped by that guard, so a stopped turn must not be left
     // looking like a crash for the next reload to "recover".
     if (executingRequestId) this.clearInProgressTurn(s, executingRequestId);
+    // These four maps are keyed by requestId and otherwise drained ONLY by pushAssistantTurn, so
+    // every stopped / superseded / early-failed turn leaked its live steps (detail strings
+    // included) for the life of the window (audit 2026-12-22).
+    if (executingRequestId) {
+      s.liveSteps.delete(executingRequestId);
+      s.liveRationale.delete(executingRequestId);
+      s.liveRationaleRaw.delete(executingRequestId);
+      s.liveAnswered.delete(executingRequestId);
+    }
     this.settlePendingApprovals(s, false); // unblock any command/edit awaiting a click
     this.settlePendingAskUser(s); // unblock any in-chat askUser card
     s.pendingPlanUser = undefined;
@@ -3874,6 +3897,11 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   /** The ONLY writer of a generated `s.title`. Idempotent by construction: `titleGenerated` is
    *  already true when this runs, so nothing can call it twice for one session. */
   private commitTitle(s: Session, title: string): void {
+    // A rename that landed while the title call was in flight WINS — `userRenamedTitle` is
+    // documented as "user-chosen name sticks", but this write was unconditional (audit
+    // 2026-12-22: rename in the header right after the first send, title call returns 1-5s
+    // later on a free tier and silently replaces it).
+    if (s.userRenamedTitle) return;
     s.title = title;
     this.persist(s.id);
     this.updateViewTitle();

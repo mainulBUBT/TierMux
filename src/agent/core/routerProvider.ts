@@ -842,7 +842,12 @@ function createPickerProvider(providerOpts: RouterProviderOptions): LanguageMode
     if (!sticky && !providerOpts.pinnedModel && providerOpts.sessionId) {
       const prev = sessionSticky.get(providerOpts.sessionId);
       if (prev && !providerOpts.excludeModels?.includes(`${prev.platform}::${prev.modelId}`)) {
-        const keys = await getApiKeysFor(prev.platform);
+        // The modelId is load-bearing for a custom endpoint: its key is stored per
+        // endpoint/model and `getApiKeysFor('custom')` with no id returns [''] — the seed then
+        // dialled the endpoint unauthenticated on EVERY step and reported a spurious failover
+        // before falling back to the same model with the real key (audit 2026-12-22). The main
+        // resolution path below already passes it.
+        const keys = await getApiKeysFor(prev.platform, prev.modelId);
         if (keys.length > 0) {
           sticky = { platform: prev.platform, modelId: prev.modelId, apiKeys: keys };
           displaced = prev.displaced ?? [];

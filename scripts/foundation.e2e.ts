@@ -1460,6 +1460,27 @@ async function main() {
       ok('27d. a verified audit adds no pass', out.auditOutcome === 'verified' && m.calls.length === 3, `${out.auditOutcome} calls=${m.calls.length}`);
     }
 
+    // (d) a DEAD auditor is not a clean verdict (audit 2026-12-22). runSubagent returns
+    // stepsCount 0 + "Sub-agent investigation stopped early: …" when its provider call fails;
+    // reading that as 'verified' told the user independent verification happened when nothing did.
+    {
+      const ws = makeWorkspace();
+      const deadAuditor = createMockModel([{ error: new Error('provider down') }], 's27d-dead');
+      __setSubagentModelForTests(deadAuditor as never);
+      const m = createMockModel([
+        { toolCalls: [{ toolName: 'todoWrite', input: { todos } }] },
+        { toolCalls: [{ toolName: 'editFile', input: { path: 'foo.txt', search: 'hello', replace: 'done' } }] },
+        { text: 'finished' },
+      ], 's27d-d');
+      const out = await runWithWorkspaceRoot(ws.root, () => engineTurn(m, engineOpts({
+        messages: [{ role: 'user', content: 'add the validation' }],
+        mode: 'agent', autoApprove: true,
+      })));
+      __setSubagentModelForTests(undefined);
+      ok('27d. a dead auditor is NOT reported as verified', out.auditOutcome === undefined, String(out.auditOutcome));
+      ok('27d. and the turn still ships its work', out.text.length > 0 && ws.read('foo.txt') === 'done world', ws.read('foo.txt'));
+    }
+
     // (c) no todos, or the gate off → the auditor is never called
     {
       const ws = makeWorkspace();
@@ -1691,6 +1712,42 @@ async function main() {
     ok('28g. lintCommand "off" disables the gate', out.lintOutcome === undefined, String(out.lintOutcome));
   }
 
+  // ── Scenario 28h: the verify verdict describes the FINAL tree ───────────────
+  // The verify gate runs FIRST; the audit / review / lint fix passes edit files AFTER it, so a
+  // fix pass could break the build while the report still said "✅ Verified" (audit 2026-12-22).
+  // Any fix pass that appends a mutating tool call arms ONE re-run of the same command.
+  {
+    const ws = makeWorkspace();
+    const g = globalThis as { __tiermuxTestConfig?: Record<string, unknown> };
+    const prev = g.__tiermuxTestConfig;
+    const foo = path.join(ws.root, 'foo.txt');
+    // Passes until the file says 'broken' — so a LATER fix pass breaking it must be seen.
+    const guard = `node -e "process.exit(String(require('fs').readFileSync('${foo}','utf8')).includes('broken')?1:0)"`;
+    g.__tiermuxTestConfig = { ...(prev ?? {}), verifyCommand: guard, lintCommand: 'node -e "process.exit(1)"' };
+    let out: AgentResult;
+    try {
+      const model = createMockModel([
+        { toolCalls: [{ toolName: 'editFile', input: { path: 'foo.txt', search: 'hello', replace: 'done' } }] },
+        { text: 'edited' },
+        // The lint-fix pass BREAKS the file the verify gate had already passed.
+        { toolCalls: [{ toolName: 'editFile', input: { path: 'foo.txt', search: 'done', replace: 'broken' } }] },
+        { text: 'lint fixed' },
+      ], 's28h');
+      out = await runWithWorkspaceRoot(ws.root, () => engineTurn(model, engineOpts({
+        messages: [{ role: 'user', content: 'edit foo.txt' }],
+        mode: 'agent',
+        autoApprove: true,
+        lintFixRounds: 1,
+      })));
+    } finally {
+      g.__tiermuxTestConfig = prev;
+    }
+    ok('28h. the verdict is re-run after a later fix pass edited the tree',
+      out.verifyOutcome === 'failed', `verifyOutcome=${out.verifyOutcome} lint=${out.lintOutcome}`);
+    ok('28h. the report does NOT claim verified for a tree the check fails',
+      out.workReport?.verifyOutcome !== 'verified', String(out.workReport?.verifyOutcome));
+  }
+
   // ── Scenario 29: `commandApproval: "never"` DISABLES the shell ───────────────
   // package.json says "Disable terminal command execution entirely"; policyFromSettings used to
   // fold it into full-auto, so the setting that switches the shell OFF auto-approved every
@@ -1894,6 +1951,36 @@ async function main() {
       __setSubagentModelForTests(undefined);
       ok('32. a dead reviewer never loses the turn', out3.text.length > 0 && out3.reviewOutcome === undefined, String(out3.reviewOutcome));
     }
+  }
+
+  // ── Scenario 33: the plan-gap nudge survives a multi-line request ────────────
+  // `looksLikeQuestion` tested /\?\s*$/m, so `$` matched at ANY line end: "Why does it fail?\nFix
+  // it." was read as a question and the plan-gap continuation was suppressed, ending plan mode
+  // with no plan (audit 2026-12-22). Only a message that ENDS on the question is a question.
+  {
+    const ws = makeWorkspace();
+    const planCall: MockResponse = { toolCalls: [{ toolName: 'exitPlanMode', input: {
+      outcome: 'plan', title: 'Fix the build',
+      interpretation: 'the build fails because the config omits the target',
+      steps: [{ what: 'Add the missing target', files: ['foo.txt'], evidence: 'config has no target line', verify: 'run the build' }],
+    } }] };
+
+    const q = createMockModel([{ text: 'It fails because the config omits the target.' }], 's33-q');
+    const qOut = await runWithWorkspaceRoot(ws.root, () => engineTurn(q, engineOpts({
+      messages: [{ role: 'user', content: 'Why does the build fail?' }], mode: 'plan',
+    })));
+    ok('33. a message that IS a question is answered, no continuation pass',
+      q.calls.length === 1 && !qOut.plan, `calls=${q.calls.length}`);
+
+    const mixed = createMockModel([{ text: 'Here is my analysis.' }, planCall], 's33-mixed');
+    const mixedOut = await runWithWorkspaceRoot(ws.root, () => engineTurn(mixed, engineOpts({
+      // NOT an interrogative opener (that carve-out is separate) — the only "?" is on an EARLIER
+      // line, which is exactly what the multiline `$` used to match.
+      messages: [{ role: 'user', content: 'Should I use the worker pattern?\nAlso add the missing validation.' }], mode: 'plan',
+    })));
+    ok('33. an earlier line ending in "?" does not suppress the plan-gap nudge',
+      mixed.calls.length === 2 && mixedOut.plan?.title === 'Fix the build',
+      `calls=${mixed.calls.length} plan=${JSON.stringify(mixedOut.plan?.title)}`);
   }
 
   console.log(failures === 0 ? '\nALL 33 FOUNDATION SCENARIOS PASS — gate open for steps 9-10' : `\n${failures} FAILURE(S) — FOUNDATION GATE BLOCKED, adapt the plan before deleting`);

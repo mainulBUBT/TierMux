@@ -5092,7 +5092,10 @@ import { handleToolStatus } from './handlers/toolStatus';
             // instead of showing nothing between the click and the first progress state.
             todoSheet.update({ title: 'Plan', steps: [], preparing: true, running: true });
           },
-          onDiscard: () => send({ type: 'approvePlan', requestId: newId(), approved: false, steps: '' }),
+          // The HOST keys the discard on the TURN's requestId (card flag + the planDiscarded note,
+          // which targets the transcript entry by that id). A fresh id matched neither, so the
+          // discarded plan stayed visible and executable (audit 2026-12-22).
+          onDiscard: () => send({ type: 'approvePlan', requestId: msg.requestId, approved: false, steps: '' }),
           onDefer: (steps) => {
             const note = document.createElement('div'); note.className = 'tm-plan-note';
             note.textContent = 'Kept for discussion — edit steps, then Save & Run when ready.';

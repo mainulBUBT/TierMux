@@ -75,6 +75,18 @@ console.log('workReport.e2e');
   assert(!md.includes('quick look'), 'untested copy never asks the user to inspect the work');
 }
 {
+  // Transcripts persisted before 2026-12-22 stamped the turn's plain finishReason ('stop') into
+  // stopReason, which made every untested turn claim "the run ended before the final check could
+  // run". A normal finish is not a stop (audit 2026-12-22).
+  const normal = renderLegacyMarkdown(baseReport({
+    verifyOutcome: 'unverified', verifyAvailable: true, stopReason: 'stop',
+  }));
+  assert(!normal.includes('run ended before the final check'),
+    "a normal finish ('stop') never claims the run was cut");
+  assert(normal.includes('the final check didn\'t run this turn'),
+    'the honest reason is used instead');
+}
+{
   const md = renderLegacyMarkdown(baseReport({ verifyOutcome: 'changes-only' }));
   assert(md.includes('**✅ Changes applied**'), 'changes-only outcome renders');
 }

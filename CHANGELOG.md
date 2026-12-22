@@ -5,6 +5,40 @@ All notable changes to TierMux are documented here. The format is loosely
 
 ## [Unreleased]
 
+### Fixed — harness audit: verdicts that described a tree that no longer existed (2026-12-22)
+
+- **The verify verdict now describes the FINAL tree.** The verify gate runs first, but the audit,
+  review and lint fix passes can edit files after it, so a fix pass that broke the build still
+  shipped "✅ Verified — `<cmd>` passed". Any fix pass that appends a mutating tool call arms
+  exactly ONE re-run of the same command. Pinned by `test:e2e:foundation` (28h).
+- **A dead auditor is no longer a clean verdict.** The audit sub-agent returns `stepsCount: 0` and
+  "Sub-agent investigation stopped early: …" when its provider call fails; that was read as
+  `verified`, so the work report claimed independent verification that never happened. Same rule
+  the review gate already used. Pinned by `test:e2e:foundation` (27d).
+- **A resumed session on a custom endpoint dials with its key.** The session-sticky seed called
+  `getApiKeysFor(platform)` without the model id; for `custom` that returns `['']`, so every step
+  of every later turn made one unauthenticated request and reported a spurious failover before
+  re-dialling the same model with the real key. Pinned by `test:e2e:router-sticky` (54).
+- **The plan-gap nudge survives a multi-line request.** `looksLikeQuestion` tested `/\?\s*$/m`, so
+  `$` matched at any line end: "Should I use X?\nAlso fix Y." was read as a question and plan mode
+  ended with no plan. Only a message that ENDS on the question is a question. Pinned by
+  `test:e2e:foundation` (33).
+- **An untested turn no longer claims it "ran out of time".** The work report stamped the plain
+  finish reason (`stop`) into `stopReason`, which is read as a boolean, so every untested turn said
+  "the run ended before the final check could run". Pinned by `test:e2e:workReport`.
+- **The vision pre-flight no longer frees the run slot twice.** Attaching an image with a
+  non-vision model called `release()` and then fell through to the `finally`'s `release()`, which
+  starts a SECOND queued session from one slot — plus a phantom checkpoint, a `finished` status and
+  a "finished" toast for a turn that never ran.
+- **Stop works on a queued `/explore`.** It was the only runner without the supersession re-check
+  after `acquireRunSlot`; `stopRun` resolves a queued entry, so the whole batch ran to completion
+  and appended its report after the user pressed Stop.
+- **Discarding a plan card works.** The webview sent a fresh request id, so the host flagged no
+  card and the `planDiscarded` note rendered nowhere — the discarded plan stayed visible and
+  executable after a reload. The card is now removed on discard.
+- **A rename that lands while the title call is in flight now sticks**, and stopping a turn drops
+  its per-request live state (`liveSteps` and friends) instead of keeping it for the window's life.
+
 ### Changed — natural loops and stronger defaults (2026-12-21)
 
 - **Ask and Plan no longer have a 15-step reading budget.** They wrapped earlier than Agent with

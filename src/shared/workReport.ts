@@ -102,12 +102,16 @@ export function renderLegacyMarkdown(report: WorkReportData): string {
   } else {
     // Every untested mutating turn says so: what IS true (changes saved), why untested, one
     // next step addressed to the AGENT. A command DOES exist here (verifyAvailable !== false).
-    const reason = report.stopReason
+    // Transcripts persisted before 2026-12-22 stamped the turn's plain finishReason ('stop') into
+    // stopReason, so `report.stopReason` was ALWAYS truthy and this copy always claimed the run
+    // was cut. Only a real early stop counts.
+    const cut = !!report.stopReason && report.stopReason !== 'stop' && report.stopReason !== 'unknown';
+    const reason = cut
       ? 'the run ended before the final check could run'
       : report.verifyAvailable
         ? 'the final check didn\'t run this turn'
         : 'this project has no test command I could run';
-    const next = report.stopReason
+    const next = cut
       ? 'Ask me to verify the changes and I\'ll run the check myself.'
       : report.verifyAvailable
         ? 'Ask me to verify and I\'ll run it again.'
