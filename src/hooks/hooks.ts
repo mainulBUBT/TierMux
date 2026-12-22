@@ -166,11 +166,16 @@ export function createHookRunner(opts: {
   };
   const forEvent = (event: HookEvent, toolName?: string) =>
     opts.hooks.filter((h) => h.event === event && (!toolName || hookMatches(h, toolName)));
+  // A stopped turn must not keep spawning hook shells, and each aborted one used to surface as a
+  // "Hook failed" warning — one per hook per tool call during the abort (audit 2026-12-22).
+  const aborted = (): boolean => opts.signal?.aborted === true;
 
   return {
     async preToolUse(toolName, input) {
+      if (aborted()) return undefined;
       for (const spec of forEvent('PreToolUse', toolName)) {
         const r = await fire(spec, payload('PreToolUse', { tool: toolName, input }));
+        if (aborted()) return undefined; // the turn stopped while the hook ran — nothing to report
         if (r.block !== undefined) return `Blocked by hook \`${spec.command}\`: ${r.block}`;
         if (!r.ok) opts.onWarning?.(`Hook failed (${spec.command.slice(0, 60)}): ${r.output.slice(0, 200)}`);
       }
@@ -184,6 +189,7 @@ export function createHookRunner(opts: {
         const s = JSON.stringify(result);
         if (s && s.length > PAYLOAD_CHARS) out = `${s.slice(0, PAYLOAD_CHARS)}…[truncated]`;
       } catch { /* unserializable — send nothing */ out = undefined; }
+      if (aborted()) return;
       for (const spec of forEvent('PostToolUse', toolName)) {
         const r = await fire(spec, payload('PostToolUse', { tool: toolName, input, output: out }));
         if (!r.ok) opts.onWarning?.(`PostToolUse hook failed (${spec.command.slice(0, 60)}): ${r.output.slice(0, 200)}`);
@@ -191,6 +197,7 @@ export function createHookRunner(opts: {
     },
     async sessionStart() {
       const notices: string[] = [];
+      if (aborted()) return notices;
       for (const spec of forEvent('SessionStart')) {
         const r = await fire(spec, payload('SessionStart'));
         const line = r.output.trim();

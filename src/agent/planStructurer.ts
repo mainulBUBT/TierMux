@@ -50,7 +50,10 @@ export async function structurePlanSteps(planText: string): Promise<string[] | n
  *  structurePlanSteps' output can be dropped straight into the existing `planProposed.steps`
  *  string field with no changes needed on the webview side. */
 export function formatStructuredSteps(steps: string[]): string {
-  return steps.map((s, i) => `${i + 1}. ${s}`).join('\n');
+  // The prompt asks for un-numbered entries, but weak models still return "1. " / "- " — which
+  // rendered as "1. 1. read a.ts" in the card and as a doubled prefix in the todo list
+  // (audit 2026-12-22).
+  return steps.map((s, i) => `${i + 1}. ${s.replace(/^\s*(?:\d+[.)]|[-*•])\s+/, '')}`).join('\n');
 }
 
 /** Card-text header encoding: line-prefixed, not markdown-sectioned, because the text is

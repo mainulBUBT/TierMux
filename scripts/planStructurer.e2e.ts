@@ -57,6 +57,13 @@ async function main() {
     // Mirrors Plan.ts's own parsePlanSteps regex — confirms the round trip actually works.
     const parsed = text.split('\n').map((l) => l.match(/^\s*(?:[-*]|\d+[.)])\s+(.*)$/)?.[1]).filter(Boolean);
     ok('round-trips through the webview\'s own numbered-list parser unchanged', JSON.stringify(parsed) === JSON.stringify(['Read foo.ts', 'Edit bar.ts', 'Run the tests']));
+
+    // A model that ignores "no numbering/bullets" used to produce "1. 1. read a.ts" in the card
+    // and a doubled prefix in the todo list (audit 2026-12-22).
+    const stray = formatStructuredSteps(['1. read a.ts', '- edit b.ts', '3) run tests', '• ship it']);
+    ok('a stray "1." is not doubled', stray.startsWith('1. read a.ts'), stray.split('\n')[0]);
+    ok('a stray bullet is dropped', stray.split('\n')[1] === '2. edit b.ts', stray.split('\n')[1]);
+    ok('"3)" and "•" are dropped too', stray.split('\n')[2] === '3. run tests' && stray.split('\n')[3] === '4. ship it', stray.split('\n').slice(2).join(' | '));
   }
 
   console.log(failures === 0 ? '\nALL PASS' : `\n${failures} FAILURE(S)`);

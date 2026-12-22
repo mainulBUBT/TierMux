@@ -18,6 +18,8 @@ interface Probe {
   handleRevertTo(s: Session, requestId: string): Promise<void>;
   settlePendingApprovals(s: Session, approved: boolean): void;
   runExplore(m: { requestId: string; text: string }, rest: string, target?: Session): Promise<void>;
+  handleSend(m: Record<string, unknown>, target?: Session): Promise<void>;
+  upgradePlanSteps(s: Session, requestId: string, rawText: string): void;
 }
 
 /** A probe with only the host surface these methods touch. */
@@ -177,6 +179,113 @@ function approvals() {
   ok('this session\'s notification keys are pruned', !p.approvalNotified.has('s1:r-old') && !p.approvalNotified.has('s1:r-new'), JSON.stringify([...p.approvalNotified]));
   ok('another session\'s keys are untouched', p.approvalNotified.has('s2:r-other'));
 
-  console.log(bad === 0 ? '\nHOST STATE HOLDS' : `\n${bad} FAILED`);
-  process.exit(bad === 0 ? 0 : 1);
+  vision();
+
+  function vision() {
+    console.log('\n— the vision pre-flight releases the run slot EXACTLY once (B1) —');
+    // An image attached to a pinned non-vision model used to release the slot in the guard AND
+    // again in the finally: release() shifts AND resolves the next waiter, so one freed slot
+    // started a SECOND queued session, and the still-named activeRequestId made the finally
+    // commit a checkpoint and toast "X finished." for a turn that never ran (audit 2026-12-22).
+    let releases = 0;
+    let runnerCalls = 0;
+    const { p, posted } = probe({
+      acquireRunSlot: async () => { return () => { releases++; }; },
+      setStatus: () => undefined,
+      persist: () => undefined,
+      maybeGenerateTitle: () => undefined,
+      settlePendingAskUser: () => undefined,
+      maybePromptHooksConsent: async () => undefined,
+      skills: () => new Map(),
+      buildUserContent: () => 'content',
+      isActiveRun: () => false,
+      deps: {
+        catalog: {
+          find: (pf: string, mid: string) => ({ platform: pf, modelId: mid, displayName: 'Text Only', supportsVision: false }),
+          all: () => [],
+        },
+        store: { save: () => undefined },
+        workspaceState: { update: async () => undefined },
+      },
+    });
+    const s = sess({
+      // A plan card waiting for a click holds the withheld request + exploration; typing a new
+      // message instead must abandon it, or a later click replays that exchange into history in
+      // the wrong order (B5). handleSend runs this before the vision guard, so one driven turn
+      // pins both.
+      pendingPlanUser: 'the withheld plan request',
+      pendingPlanWork: [{ role: 'assistant', content: 'exploration' }],
+      checkpoints: {
+        begin: async () => undefined, idForRequest: () => undefined, changedFiles: async () => [],
+        restore: async () => 0, dropByRequestIds: () => undefined, toJSON: () => [],
+        idForTurn: () => 'cp', changedFilesWithStats: async () => [], list: () => [],
+      },
+    });
+    p.sessions.set('s1', s);
+    const before = s.history.length;
+    void p.handleSend({
+      text: 'what is in this image?', requestId: 'r-vis', mode: 'agent',
+      model: 'openai::gpt-3.5-turbo', attachmentKinds: ['image'], attachments: [],
+    }, s).then(() => {
+      ok('the turn never reaches a runner', runnerCalls === 0, String(runnerCalls));
+      ok('the slot is released once, so no second session starts', releases === 1, String(releases));
+      ok('a stale plan card payload does not outlive the new send (B5)', s.pendingPlanUser === undefined && s.pendingPlanWork === undefined, JSON.stringify([s.pendingPlanUser, s.pendingPlanWork]));
+      ok('the refused turn is undone from history', s.history.length === before, `${s.history.length} vs ${before}`);
+      ok('activeRequestId is cleared, so the finally commits nothing', s.activeRequestId === undefined, String(s.activeRequestId));
+      ok('the user is told why', posted.some((m) => m.type === 'error' && /support image input/.test(String(m.message))), JSON.stringify(posted.map((m) => m.type)));
+      ok('no "finished" toast for a turn that never ran', !posted.some((m) => m.type === 'notice'), JSON.stringify(posted.filter((m) => m.type === 'notice')));
+      const busyPosts = posted.filter((m) => m.type === 'busy');
+      ok('the composer ends idle (last busy:false)', busyPosts.length > 1 && busyPosts[busyPosts.length - 1].busy === false, JSON.stringify(busyPosts));
+      planUpgrade();
+    });
+  }
+
+  function planUpgrade() {
+    console.log('\n— a prose-fallback plan card is upgraded in place (B11) —');
+    // The plan TURN ends when the card is posted, so `isActiveRun` was always false by the time
+    // the structurer answered: the refined steps were silently dropped and the card kept its
+    // prose (audit 2026-12-22). The card's presence — plus an untouched pendingPlanUser — is the
+    // real guard.
+    const cards: Array<Record<string, unknown>> = [];
+    let releaseStructurer: ((v: string[] | null) => void) | undefined;
+    const { p } = probe({
+      postCard: (_s: Session, c: Record<string, unknown>) => { cards.push(c); },
+      isActiveRun: () => false, // the plan turn has ended by definition
+      deps: {
+        structurePlanSteps: () => new Promise((r) => { releaseStructurer = r; }),
+        store: { save: () => undefined },
+        workspaceState: { update: async () => undefined },
+      },
+    });
+    const s = sess({ cards: [{ type: 'planProposed', requestId: 'r-plan', steps: '1. prose' }], planDecisions: ['use the other lib'], pendingPlanUser: 'the request' });
+    p.sessions.set('s1', s);
+    p.upgradePlanSteps(s, 'r-plan', 'prose plan text');
+    releaseStructurer?.(['1. read a.ts', '2. edit b.ts']);
+    setTimeout(() => {
+      ok('the refined steps replace the prose on the SAME card',
+        cards.length === 1 && cards[0].type === 'planProposed' && cards[0].requestId === 'r-plan' && String(cards[0].steps).includes('read a.ts'),
+        JSON.stringify(cards[0]));
+      ok('the decisions already made survive the upgrade', JSON.stringify(cards[0]?.decisions) === '["use the other lib"]', JSON.stringify(cards[0]?.decisions));
+
+      // Approved/discarded while the structurer was thinking: pendingPlanUser moved on, so the
+      // late answer must not resurrect a card for a plan that is already running.
+      const s2 = sess({ cards: [{ type: 'planProposed', requestId: 'r-2', steps: '1. prose' }], planDecisions: [], pendingPlanUser: 'the request' });
+      p.sessions.set('s1', s2);
+      p.upgradePlanSteps(s2, 'r-2', 'prose');
+      s2.pendingPlanUser = undefined; // the user clicked Execute
+      releaseStructurer?.(['1. late']);
+      setTimeout(() => {
+        ok('a late answer never resurrects an approved plan', cards.length === 1, String(cards.length));
+        // Card removed entirely (turned into planRun): nothing to update either.
+        const s3 = sess({ cards: [], planDecisions: [], pendingPlanUser: 'x' });
+        p.upgradePlanSteps(s3, 'r-3', 'prose');
+        releaseStructurer?.(['1. late']);
+        setTimeout(() => {
+          ok('a card that is gone is not re-posted', cards.length === 1, String(cards.length));
+          console.log(bad === 0 ? '\nHOST STATE HOLDS' : `\n${bad} FAILED`);
+          process.exit(bad === 0 ? 0 : 1);
+        }, 20);
+      }, 20);
+    }, 20);
+  }
 }

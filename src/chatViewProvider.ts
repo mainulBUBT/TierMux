@@ -74,6 +74,8 @@ interface ChatDeps {
   /** Global (per-user) state — announcement seen/notified tracking lives here, alongside the catalog cache. */
   globalState: vscode.Memento;
   generateCommitMessage: () => Promise<void>;
+  /** Plan-step structurer — injectable so the prose-fallback upgrade can be driven in tests. */
+  structurePlanSteps?: (planText: string) => Promise<string[] | null>;
 }
 
 function tokenToAbortSignal(token: import('vscode').CancellationToken): AbortSignal {
@@ -2844,7 +2846,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
    *  re-post the same card. Skipped once the user has acted on the plan or moved on. */
   private upgradePlanSteps(s: Session, requestId: string, rawText: string): void {
     const pendingAtStart = s.pendingPlanUser;
-    void structurePlanSteps(rawText).then((steps) => {
+    const structure = this.deps.structurePlanSteps ?? structurePlanSteps;
+    void structure(rawText).then((steps) => {
       if (!steps || !steps.length) return;
       // NOT `isActiveRun`: the plan turn ENDS when the card is posted — the card is what waits for
       // a click — so the liveness check always lost the race and the refined steps were silently

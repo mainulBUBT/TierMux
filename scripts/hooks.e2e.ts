@@ -151,6 +151,30 @@ async function main(): Promise<void> {
   const warnDeny = await badRunner.preToolUse('readFile', {});
   assert(warnDeny === undefined && warnings.some((w) => w.includes('Hook failed')), 'non-zero hook warns, does not block');
 
+  // --- a stopped turn fires no hooks and reports no failures ---
+  // The abort path used to spawn one shell per hook per tool call and surface each killed one as
+  // "Hook failed", so pressing Stop buried the transcript in warnings (audit 2026-12-22).
+  {
+    const marker = path.join(tmp, 'aborted-marker.txt');
+    const warningsAbort: string[] = [];
+    const ctrl = new AbortController();
+    ctrl.abort();
+    const abortRunner = createHookRunner({
+      hooks: [
+        { event: 'PreToolUse', command: `node -e "require('fs').appendFileSync(${JSON.stringify(marker)},'x')"` },
+        { event: 'PostToolUse', command: `node -e "require('fs').appendFileSync(${JSON.stringify(marker)},'y')"` },
+        { event: 'SessionStart', command: `node -e "require('fs').appendFileSync(${JSON.stringify(marker)},'z')"` },
+      ],
+      sessionId: 's-abort', signal: ctrl.signal, onWarning: (m) => warningsAbort.push(m),
+    })!;
+    const denyAborted = await abortRunner.preToolUse('readFile', {});
+    await abortRunner.postToolUse('readFile', {}, 'RESULT');
+    const noticesAborted = await abortRunner.sessionStart();
+    assert(denyAborted === undefined && !fs.existsSync(marker), 'an aborted turn spawns no hook shell');
+    assert(warningsAbort.length === 0, `an aborted turn reports no hook failures (got ${JSON.stringify(warningsAbort)})`);
+    assert(noticesAborted.length === 0, 'an aborted turn surfaces no SessionStart notices');
+  }
+
   console.log(`\n${pass} passed, ${failed} failed`);
   if (failed) process.exit(1);
 }
