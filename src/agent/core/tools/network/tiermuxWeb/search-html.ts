@@ -1,3 +1,5 @@
+import { safeDecodeUri, decodeHtmlEntities } from "./text";
+
 export interface RawSearchResult {
   title: string;
   url: string;
@@ -5,7 +7,7 @@ export interface RawSearchResult {
 }
 
 export function stripHtml(s: string): string {
-  return s.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+  return decodeHtmlEntities(s.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim());
 }
 
 export function parseYahooHtml(html: string): RawSearchResult[] {
@@ -18,7 +20,7 @@ export function parseYahooHtml(html: string): RawSearchResult[] {
     let href = titleMatches[i][1];
     if (href.includes("r.search.yahoo.com")) {
       const ru = href.match(/RU=([^&]+)/);
-      if (ru) href = decodeURIComponent(ru[1]);
+      if (ru) href = safeDecodeUri(ru[1]);
     }
     if (!href || href.startsWith("/") || href.includes("yahoo.com/search")) continue;
 
@@ -105,7 +107,7 @@ export function parseDdgHtml(html: string): RawSearchResult[] {
   for (let i = 0; i < linkMatches.length; i++) {
     const href = linkMatches[i][1];
     const uddgMatch = href.match(/uddg=([^&]+)/);
-    const cleanUrl = uddgMatch ? decodeURIComponent(uddgMatch[1]) : href;
+    const cleanUrl = uddgMatch ? safeDecodeUri(uddgMatch[1]) : href;
     if (cleanUrl.includes("duckduckgo.com")) continue;
 
     const rawTitle = titleMatches[i]?.[1] || "";

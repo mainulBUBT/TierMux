@@ -10,6 +10,10 @@ import {
   deriveRouteTargetUrl, isSameSiteUrl, isInternalSearchEngineUrl, normalizeSearchResultUrl,
 } from '../src/agent/core/tools/network/tiermuxWeb/url';
 import { resolveLlmsRoute } from '../src/agent/core/tools/network/tiermuxWeb/routing';
+import { decodeHtmlEntities, safeDecodeUri, stripTags, stripMarkdown, cleanSearchSnippet } from '../src/agent/core/tools/network/tiermuxWeb/text';
+import { stripHtml, parseYahooHtml, parseDdgHtml } from '../src/agent/core/tools/network/tiermuxWeb/search-html';
+import { collectWebSearchResults } from '../src/agent/core/tools/network/tiermuxWeb/search';
+import { searchProviders } from '../src/agent/core/tools/network/tiermuxWeb/providers';
 import type { LlmsDocument } from '../src/agent/core/tools/network/tiermuxWeb/llms';
 
 let bad = 0;
@@ -97,6 +101,50 @@ async function main() {
   ok('asking for links is a different entry', base !== fetcherCacheKey('https://example.com/a', { extractLinks: true }));
   ok('a different length limit is a different entry', base !== fetcherCacheKey('https://example.com/a', { maxContentLength: 1000 }));
   ok('the URL is part of it', base !== fetcherCacheKey('https://example.com/b'));
+
+  console.log('\n— scraped text is decoded, not shown as &amp;#x27; —');
+  ok('named entities decode', decodeHtmlEntities('a &amp; b &lt;tag&gt; &quot;q&quot; &rsquo;s') === 'a & b <tag> "q" ’s');
+  ok('numeric and hex entities decode', decodeHtmlEntities('&#39;&#x27;&#8212;&#x2014;') === "''——");
+  ok('an unknown entity is left alone', decodeHtmlEntities('&notreal; &amp;') === '&notreal; &');
+  ok('stripTags decodes while stripping', stripTags('<b>a</b> &amp; <i>b</i> &#8594; c').startsWith('a & b'), stripTags('<b>a</b> &amp; <i>b</i> &#8594; c'));
+  ok('stripHtml decodes too', stripHtml('<p>x &quot;y&quot;</p>') === 'x "y"');
+  ok('nbsp survives as a space, not a literal', !stripTags('a&nbsp;&nbsp;b').includes('&nbsp;'));
+  ok('stripMarkdown leaves title text for the model', stripMarkdown('**Bold** `code` [link](https://x)') === 'Bold code link', stripMarkdown('**Bold** `code` [link](https://x)'));
+  ok('a snippet strips its own title prefix', cleanSearchSnippet('Pricing | Acme — plans and billing', 'Pricing | Acme') === 'plans and billing');
+
+  console.log('\n— a broken percent-escape never throws out of a parser —');
+  ok('safeDecodeUri returns the raw value', safeDecodeUri('%E0%A4%A') === '%E0%A4%A');
+  ok('safeDecodeUri decodes the normal case', safeDecodeUri('https%3A%2F%2Fexample.com%2F') === 'https://example.com/');
+  let parserThrew = false;
+  let yahooParsed: ReturnType<typeof parseYahooHtml> = [];
+  let ddg: ReturnType<typeof parseDdgHtml> = [];
+  try {
+    yahooParsed = parseYahooHtml('<div class="title"><a href="https://r.search.yahoo.com/x/RU=%E0%A4%A/RK=2/RS=y">T</a></div>');
+    ddg = parseDdgHtml('<a class="result__a" href="/l/?uddg=%E0%A4%A">T</a>');
+  } catch { parserThrew = true; }
+  ok('a malformed RU/ShoppingUddg escape does not throw', !parserThrew, String(parserThrew));
+  ok('the result is still produced or skipped, not fatal', Array.isArray(yahooParsed) && Array.isArray(ddg));
+  ok('a well-formed Yahoo href is unwrapped', parseYahooHtml('<div class="title"><a href="https://r.search.yahoo.com/x/RU=https%3A%2F%2Fexample.com%2Fa/RK=2/RS=y">Title</a></div>')[0]?.url.startsWith('https://example.com/a'), JSON.stringify(parseYahooHtml('<div class="title"><a href="https://r.search.yahoo.com/x/RU=https%3A%2F%2Fexample.com%2Fa/RK=2/RS=y">Title</a></div>')));
+
+  console.log('\n— one dead engine cannot take the whole search down —');
+  const realAsk = searchProviders.ask.fetch;
+  const realDdg = searchProviders.duckduckgo.fetch;
+  const realYahoo = searchProviders.yahoo.fetch;
+  const realMarginalia = searchProviders.marginalia.fetch;
+  try {
+    searchProviders.ask.fetch = async () => { throw new Error('engine exploded'); };
+    searchProviders.yahoo.fetch = async () => { throw new Error('engine exploded'); };
+    searchProviders.marginalia.fetch = async () => [];
+    searchProviders.duckduckgo.fetch = async () => ([{ title: 'Example docs', url: 'https://example.com/docs', snippet: 'example documentation' }]);
+    const res = await collectWebSearchResults('example', 'auto', undefined, 5);
+    ok('the surviving engine still answers', res.results.length === 1 && res.results[0].url === 'https://example.com/docs', JSON.stringify(res.results.map((r) => r.url)));
+    ok('the failures are reported as attempts, not thrown', res.attempts.length >= 3 && res.attempts.some((a) => a.status !== 'ok'), JSON.stringify(res.attempts));
+  } finally {
+    searchProviders.ask.fetch = realAsk;
+    searchProviders.yahoo.fetch = realYahoo;
+    searchProviders.marginalia.fetch = realMarginalia;
+    searchProviders.duckduckgo.fetch = realDdg;
+  }
 
   console.log('\n— llms.txt routing only reroutes on genuine query relevance —');
   const llms: LlmsDocument = {

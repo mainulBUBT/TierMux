@@ -36,7 +36,14 @@ export async function collectWebSearchResults(
     let rawResults: { title: string; url: string; snippet: string }[] = [];
 
     if (provider) {
-      rawResults = await provider.fetch(effectiveQuery);
+      try {
+        rawResults = await provider.fetch(effectiveQuery);
+      } catch {
+        // A dead engine (or one whose HTML grew a malformed percent-escape) used to abort the
+        // WHOLE search — no fallthrough to the next engine, no results at all (audit
+        // 2026-12-22). One engine failing is an attempt, never a turn failure.
+        rawResults = [];
+      }
     }
 
     if (rawResults.length === 0) {
