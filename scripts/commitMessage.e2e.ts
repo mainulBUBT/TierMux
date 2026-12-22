@@ -89,6 +89,18 @@ function fatFile(path: string, lines: number, tag: string): string {
   // the cleaner still strips the junk shapes a strong model occasionally emits
   ok('pipeline sanity: fenced good reply survives cleaning',
     cleanCommitMessage('```\nfix(auth): guard null session\n```') === 'fix(auth): guard null session');
+
+  // Shapes a free model actually emits, each of which used to leak into the input box.
+  ok('a bold subject with a body loses its asterisks',
+    cleanCommitMessage('**feat: add x**\n\nBody line one') === 'feat: add x\n\nBody line one',
+    JSON.stringify(cleanCommitMessage('**feat: add x**\n\nBody line one')));
+  ok('a numbered list reply loses its first marker',
+    cleanCommitMessage('1. feat: add x\n2. body') === 'feat: add x\n2. body',
+    JSON.stringify(cleanCommitMessage('1. feat: add x\n2. body')));
+  ok('an inline-code subject loses its backticks',
+    cleanCommitMessage('`feat: x`') === 'feat: x', JSON.stringify(cleanCommitMessage('`feat: x`')));
+  ok('a plain subject is untouched by those passes',
+    cleanCommitMessage('fix(auth): guard null session\n\nDetails') === 'fix(auth): guard null session\n\nDetails');
 }
 
 console.log(bad === 0 ? '\nALL PASS' : `\n${bad} FAILED`);

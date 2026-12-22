@@ -50,8 +50,16 @@ export function cleanCommitMessage(raw: string): string {
   s = s.replace(/^#{1,6}\s+/, '').trim();
   s = s.replace(/^#{1,6}\s*[^\n]*\n+/g, '').trim();
   s = s.replace(/^[-*•]\s+/, '');
-  s = s.replace(/^\*\*(.+)\*\*$/, '$1').trim();
+  // A leading "1. " / "2) " list marker: free models answer with a numbered list of candidates
+  // and the first one became a subject that literally began "1. " (audit 2026-12-22).
+  s = s.replace(/^\d+[.)]\s+/, '');
+  // Bold subject — the `$`-anchored form only matched a SINGLE-line reply, so "**feat: x**" at
+  // the top of any message with a body kept its asterisks (audit 2026-12-22).
+  s = s.replace(/^\*\*([^*\n]+)\*\*/, '$1').trim();
   s = s.replace(/^\*\*[^*]+:\*\*\s*/g, '').trim();
+  // An inline-code-wrapped subject: `feat: x` (fences are stripped above, single backticks were
+  // not).
+  s = s.replace(/^`([^`\n]+)`/, '$1').trim();
 
   s = s.replace(/^(?:sure[,!]?\s*)?here(?:'s| is)[^\n:]*:\s*/i, '').trim();
   s = s.replace(/^(?:commit message|subject):\s*/i, '').trim();
