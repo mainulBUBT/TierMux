@@ -53,7 +53,9 @@ export function languageForPath(relPath: string): Language {
   return EXT_LANG[relPath.slice(dot).toLowerCase()] ?? 'unknown';
 }
 
-/** 0-indexed line number of a character offset (1-indexed everywhere downstream). */
+/** 1-BASED line number of a character offset — the same numbering readFile prints, so a symbol's
+ *  `line` can be passed straight to `offset` and compared with `path:line` evidence. (The old
+ *  comment said "0-indexed", which invited an off-by-one in any new caller.) */
 function lineOf(text: string, idx: number): number {
   let line = 1;
   for (let i = 0; i < idx && i < text.length; i++) if (text.charCodeAt(i) === 10) line++;
