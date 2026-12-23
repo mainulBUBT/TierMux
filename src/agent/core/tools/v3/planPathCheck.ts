@@ -24,14 +24,18 @@ export async function checkPlanPaths(steps: PlanStepLike[]): Promise<string | un
   for (const s of steps) {
     for (const f of s.files ?? []) {
       let uri: vscode.Uri;
-      try { uri = resolveReadablePath(f); } catch { return undefined; }
+      // An UNRESOLVABLE path (escaping `..`, a symlink out, junk) used to `return undefined`,
+      // which cancelled the whole check for every step — one such entry in a plan switched the
+      // grounding gate off entirely. It is a problem of its own, so report it and keep going
+      // (audit 2026-12-23).
+      try { uri = resolveReadablePath(f); } catch { problems.push(`step "${s.what}": "${f}" is outside the workspace — it cannot be read`); continue; }
       if (await exists(uri)) continue;
       if (!(await exists(vscode.Uri.joinPath(uri, '..')))) problems.push(`step "${s.what}": "${f}" does not exist and neither does its folder`);
     }
     const ref = s.evidence ? EVIDENCE_REF.exec(s.evidence) : null;
     if (!ref) continue;
     let uri: vscode.Uri;
-    try { uri = resolveReadablePath(ref[1]); } catch { return undefined; }
+    try { uri = resolveReadablePath(ref[1]); } catch { problems.push(`step "${s.what}": evidence cites ${ref[1]}, which is outside the workspace`); continue; }
     const text = await readText(uri);
     if (text === undefined) { problems.push(`step "${s.what}": evidence cites ${ref[1]}, which does not exist`); continue; }
     const lines = text.split('\n').length;

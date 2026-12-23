@@ -42,6 +42,17 @@ async function main() {
   ok('evidence line beyond the end of the file', isError(badLine) && msg(badLine).includes('only 4 lines'), msg(badLine).slice(0, 140));
   ok('none of the rejected plans reached the host', seen.length === before);
 
+  // One path that cannot be resolved (it escapes the workspace) used to cancel the check for the
+  // WHOLE plan, so a second, invented path slipped through. Audit 2026-12-23.
+  const escapePlusGhost = await submit([
+    { what: 'Outside', files: ['../../etc/passwd'], evidence: 'src/a.ts:1 ok' },
+    { what: 'Ghost', files: ['nowhere/deep/y.ts'], evidence: 'src/a.ts:1 ok' },
+  ]);
+  ok('an out-of-workspace path does not disable the rest of the check',
+    isError(escapePlusGhost) && msg(escapePlusGhost).includes('nowhere/deep/y.ts'), msg(escapePlusGhost).slice(0, 160));
+  ok('the escaping path is itself reported',
+    isError(escapePlusGhost) && /outside the workspace/.test(msg(escapePlusGhost)), msg(escapePlusGhost).slice(0, 160));
+
   console.log('\n— evidence without a path:line is not this check’s business —');
   const prose = await submit([{ what: 'Edit a', files: ['src/a.ts'], evidence: 'the loop in a.ts never terminates' }]);
   ok('free-form evidence passes', !isError(prose), msg(prose));
