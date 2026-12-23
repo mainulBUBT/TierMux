@@ -4,6 +4,7 @@
 
 import * as vscode from 'vscode';
 import { resolveReadablePath } from '../resolvePath';
+import { effectiveRootUri } from '../workspaceRoot';
 
 interface PlanStepLike { what: string; files?: string[]; evidence?: string }
 
@@ -20,6 +21,10 @@ async function exists(uri: vscode.Uri): Promise<boolean> {
 /** Returns a self-correcting error message, or undefined when every path and line checks out.
  *  A `files` entry may be a NEW file, so it only needs an existing parent directory. */
 export async function checkPlanPaths(steps: PlanStepLike[]): Promise<string | undefined> {
+  // No workspace folder (headless, a bare library caller): there is no root to resolve against, so
+  // every path would "fail" containment. Nothing can be judged — skip the whole check, as before.
+  // A path that fails containment WITH a usable root is a real problem (the loop below).
+  try { effectiveRootUri(); } catch { return undefined; }
   const problems: string[] = [];
   for (const s of steps) {
     for (const f of s.files ?? []) {
