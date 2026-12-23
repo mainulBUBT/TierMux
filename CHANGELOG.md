@@ -5,6 +5,46 @@ All notable changes to TierMux are documented here. The format is loosely
 
 ## [Unreleased]
 
+## [3.0.10] — 2026-12-23
+
+### Fixed — web fetches, plan grounding and skill files (2026-12-23)
+
+- **A fetched web page keeps its shape.** Every fetcher now builds its cache key from the same
+  request identity (`fetcherCacheKey`), so a request asking for extracted links or a smaller body
+  no longer gets the other variant's stale entry; feed and HTML text is decoded before it is
+  matched, so an entity-encoded title is not silently "unchanged".
+  `normalizeMarkdownContent` keeps a document's line structure instead of collapsing it, and a
+  `/docs/` URL now resolves to `<path>/index.md` like a browser would. A dead search engine
+  returns no hits instead of throwing away the engines that answered, a malformed percent-escape
+  no longer raises inside `safeDecodeUri`, and the scrape path decodes entities rather than
+  shipping `&amp;` to the model. Abort timers are cleared in `finally`. Pinned by
+  `test:e2e:web-stack`.
+- **The tiermuxWeb download policy answers instead of raising.** `checkDownloadRequest` threw on
+  a malformed URL where its callers expect a decision, and the private-host list was missing
+  `metadata.google.internal` — a cloud metadata endpoint reachable through a redirect.
+- **A plan that names an unresolvable path is caught, not exempted.** `checkPlanPaths` returned
+  "fine" whenever `resolveReadablePath` threw, and it threw for exactly the paths worth catching
+  (anything escaping the workspace), so ONE such entry switched the grounding check off for every
+  step in the plan. It is now a reported problem, and the rest of the check still runs. With no
+  workspace folder at all nothing can be judged, so the check is skipped as before. Pinned by
+  `test:e2e:plan-paths` and `test:e2e:exit-plan-mode`.
+- **A BOM'd or CRLF `SKILL.md` parses.** Windows editors (and PowerShell `Out-File`) write a UTF-8
+  BOM; the frontmatter anchor `^---` then missed, so the `/` menu showed no description and the
+  literal `---
+description: …` block was substituted into the prompt as instructions. Pinned by
+  `test:e2e:skill-catalog` (38–39).
+- **Child-process output survives a chunk boundary.** `chunk.toString()` splits a multi-byte
+  character that straddles two chunks into U+FFFD; every ASCII-only site now decodes through one
+  shared `utf8Stream()` — CDP/grep/network tool output, and the live `npx skills add` install log.
+- **The prompt's date is the local calendar day**, not the UTC one (`toISOString().slice(0,10)`),
+  and the workspace name in the env block is the folder's basename rather than its full path.
+- **A commit subject wrapped in `**bold**`, a number, or backticks is unwrapped** before the
+  one-line subject is derived, instead of shipping the decoration into the commit.
+- **`.bmp` and `.ico` are pickable attachments** (they were supported by the decoder but absent
+  from every dialog filter), and a PDF parser's cleanup can no longer throw out of an attach.
+- **`symbolExtract`'s line numbers are documented as 1-based**, matching `readFile`'s numbering —
+  the old "0-indexed" comment invited an off-by-one in the next caller.
+
 ### Fixed — harness audit, part two: state that outlived its turn (2026-12-22)
 
 - **Per-turn token usage belongs to its turn.** The footer read a before/after diff of the SHARED

@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "note": "Synced from remote /models JSON — 795 models from 59 providers.",
+  "note": "Synced from remote /models JSON — 786 models from 59 providers.",
   "models": [
     {
       "platform": "agnes",
@@ -1274,46 +1274,6 @@
       ],
       "origInputPricePer1M": 0.6,
       "origOutputPricePer1M": 2.4
-    },
-    {
-      "platform": "orcarouter",
-      "modelId": "deepseek/deepseek-v4-flash-free",
-      "displayName": "DeepSeek V4 Flash",
-      "intelligenceRank": 1,
-      "speedRank": 2,
-      "contextWindow": 1048576,
-      "rpmLimit": 10,
-      "rpdLimit": 50,
-      "monthlyTokenBudget": "",
-      "supportsTools": true,
-      "supportsVision": false,
-      "supportsReasoning": true,
-      "tags": [
-        "strong",
-        "free"
-      ],
-      "origInputPricePer1M": 0.15,
-      "origOutputPricePer1M": 0.29
-    },
-    {
-      "platform": "orcarouter",
-      "modelId": "tencent/hy3-free",
-      "displayName": "Tencent Hy3 Free",
-      "intelligenceRank": 3,
-      "speedRank": 3,
-      "contextWindow": 262144,
-      "rpmLimit": 10,
-      "rpdLimit": 50,
-      "monthlyTokenBudget": "",
-      "supportsTools": true,
-      "supportsVision": false,
-      "supportsReasoning": true,
-      "tags": [
-        "strong",
-        "free"
-      ],
-      "origInputPricePer1M": 0.13,
-      "origOutputPricePer1M": 0.53
     },
     {
       "platform": "chatanywhere",
@@ -3071,8 +3031,8 @@
         "strong",
         "free"
       ],
-      "origInputPricePer1M": 0.58,
-      "origOutputPricePer1M": 2.4
+      "origInputPricePer1M": 0.67,
+      "origOutputPricePer1M": 2.8
     },
     {
       "platform": "airforce",
@@ -4437,26 +4397,6 @@
     },
     {
       "platform": "aihubmix",
-      "modelId": "nemotron-3-ultra-550b-a55b-free",
-      "displayName": "Nemotron 3 Ultra 550B A55b",
-      "intelligenceRank": 1,
-      "speedRank": 5,
-      "contextWindow": 1048576,
-      "rpmLimit": 5,
-      "rpdLimit": 100,
-      "monthlyTokenBudget": "",
-      "supportsTools": true,
-      "supportsVision": false,
-      "supportsReasoning": true,
-      "tags": [
-        "mid",
-        "free"
-      ],
-      "origInputPricePer1M": 0,
-      "origOutputPricePer1M": 0
-    },
-    {
-      "platform": "aihubmix",
       "modelId": "north-mini-code-free",
       "displayName": "North Mini Code",
       "intelligenceRank": 4,
@@ -4797,26 +4737,6 @@
     },
     {
       "platform": "bazaarlink",
-      "modelId": "deepseek/deepseek-v4-flash-0731free:free",
-      "displayName": "DeepSeek V4 Flash 0731",
-      "intelligenceRank": 1,
-      "speedRank": 2,
-      "contextWindow": 1048576,
-      "rpmLimit": 10,
-      "rpdLimit": 60,
-      "monthlyTokenBudget": "",
-      "supportsTools": true,
-      "supportsVision": false,
-      "supportsReasoning": true,
-      "tags": [
-        "strong",
-        "free"
-      ],
-      "origInputPricePer1M": 0,
-      "origOutputPricePer1M": 0
-    },
-    {
-      "platform": "bazaarlink",
       "modelId": "auto:free",
       "displayName": "Auto Router",
       "intelligenceRank": 3,
@@ -4975,26 +4895,6 @@
       ],
       "origInputPricePer1M": 0,
       "origOutputPricePer1M": 0
-    },
-    {
-      "platform": "orcarouter",
-      "modelId": "deepseek/deepseek-v4.1-flash-free",
-      "displayName": "DeepSeek: DeepSeek V4.1 Flash (Free)",
-      "intelligenceRank": 1,
-      "speedRank": 2,
-      "contextWindow": 1048576,
-      "rpmLimit": 10,
-      "rpdLimit": 50,
-      "monthlyTokenBudget": "",
-      "supportsTools": true,
-      "supportsVision": false,
-      "supportsReasoning": true,
-      "tags": [
-        "frontier",
-        "free"
-      ],
-      "origInputPricePer1M": 0.15,
-      "origOutputPricePer1M": 0.6
     },
     {
       "platform": "aihubmix",
@@ -5595,26 +5495,6 @@
       ],
       "origInputPricePer1M": 0.35,
       "origOutputPricePer1M": 2.55
-    },
-    {
-      "platform": "orcarouter",
-      "modelId": "tencent/hy4-preview-free",
-      "displayName": "Tencent: Hy4 preview (Free)",
-      "intelligenceRank": 2,
-      "speedRank": 3,
-      "contextWindow": 1000000,
-      "rpmLimit": 50,
-      "rpdLimit": 250,
-      "monthlyTokenBudget": "",
-      "supportsTools": true,
-      "supportsVision": true,
-      "supportsReasoning": true,
-      "tags": [
-        "strong",
-        "free"
-      ],
-      "origInputPricePer1M": 0.83,
-      "origOutputPricePer1M": 2.5
     },
     {
       "platform": "nararouter",
@@ -6827,6 +6707,46 @@
       ],
       "origInputPricePer1M": 1.5,
       "origOutputPricePer1M": 7.5
+    },
+    {
+      "platform": "openrouter",
+      "modelId": "particle-ai/particle-1:free",
+      "displayName": "Particle-1",
+      "intelligenceRank": 2,
+      "speedRank": 3,
+      "contextWindow": 1048576,
+      "rpmLimit": 20,
+      "rpdLimit": 50,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": true,
+      "supportsReasoning": true,
+      "tags": [
+        "unknown",
+        "free"
+      ],
+      "origInputPricePer1M": 0.05,
+      "origOutputPricePer1M": 0.5
+    },
+    {
+      "platform": "kilo",
+      "modelId": "particle-ai/particle-1:free",
+      "displayName": "Particle-1",
+      "intelligenceRank": 2,
+      "speedRank": 3,
+      "contextWindow": 1048576,
+      "rpmLimit": 3,
+      "rpdLimit": 4800,
+      "monthlyTokenBudget": "",
+      "supportsTools": true,
+      "supportsVision": true,
+      "supportsReasoning": true,
+      "tags": [
+        "unknown",
+        "free"
+      ],
+      "origInputPricePer1M": 0.05,
+      "origOutputPricePer1M": 0.5
     },
     {
       "platform": "ollama",
@@ -9129,66 +9049,6 @@
       "origOutputPricePer1M": 0
     },
     {
-      "platform": "xkiro",
-      "modelId": "deepseek/deepseek-v4.1-flash-free",
-      "displayName": "DeepSeek V4.1 Flash Free",
-      "intelligenceRank": 1,
-      "speedRank": 2,
-      "contextWindow": 1000000,
-      "rpmLimit": 15,
-      "rpdLimit": 1000,
-      "monthlyTokenBudget": "",
-      "supportsTools": true,
-      "supportsVision": true,
-      "supportsReasoning": true,
-      "tags": [
-        "strong",
-        "free"
-      ],
-      "origInputPricePer1M": 0.045,
-      "origOutputPricePer1M": 0.25
-    },
-    {
-      "platform": "xkiro",
-      "modelId": "z-ai/glm-5.3-flash-free",
-      "displayName": "GLM 5.3 Flash Free",
-      "intelligenceRank": 1,
-      "speedRank": 2,
-      "contextWindow": 1000000,
-      "rpmLimit": 10,
-      "rpdLimit": 250,
-      "monthlyTokenBudget": "",
-      "supportsTools": true,
-      "supportsVision": true,
-      "supportsReasoning": true,
-      "tags": [
-        "strong",
-        "free"
-      ],
-      "origInputPricePer1M": 0.105,
-      "origOutputPricePer1M": 0.34
-    },
-    {
-      "platform": "xkiro",
-      "modelId": "minimax/minimax-m3.1-flash-free",
-      "displayName": "MiniMax M3.1 Flash Free",
-      "intelligenceRank": 3,
-      "speedRank": 2,
-      "contextWindow": 1000000,
-      "rpmLimit": 10,
-      "rpdLimit": 250,
-      "monthlyTokenBudget": "",
-      "supportsTools": true,
-      "supportsVision": true,
-      "supportsReasoning": true,
-      "tags": [
-        "strong",
-        "free"
-      ],
-      "origInputPricePer1M": 0.075,
-      "origOutputPricePer1M": 0.3
-    },
-    {
       "platform": "freepi",
       "modelId": "particle",
       "displayName": "Particle-1",
@@ -9449,26 +9309,6 @@
       "origOutputPricePer1M": 1.4
     },
     {
-      "platform": "kilo",
-      "modelId": "z-ai/glm-5.3:free",
-      "displayName": "Z.ai: GLM 5.3 (free)",
-      "intelligenceRank": 1,
-      "speedRank": 3,
-      "contextWindow": 1048576,
-      "rpmLimit": 3,
-      "rpdLimit": 4800,
-      "monthlyTokenBudget": "",
-      "supportsTools": true,
-      "supportsVision": false,
-      "supportsReasoning": true,
-      "tags": [
-        "strong",
-        "free"
-      ],
-      "origInputPricePer1M": 0.0697,
-      "origOutputPricePer1M": 1.4
-    },
-    {
       "platform": "naga",
       "modelId": "z-ai/glm-5.3:free",
       "displayName": "GLM 5.3",
@@ -9487,26 +9327,6 @@
       ],
       "origInputPricePer1M": 0.0697,
       "origOutputPricePer1M": 1.4
-    },
-    {
-      "platform": "kilo",
-      "modelId": "~z-ai/glm-latest:free",
-      "displayName": "Z.ai: GLM Latest (free)",
-      "intelligenceRank": 2,
-      "speedRank": 3,
-      "contextWindow": 1048576,
-      "rpmLimit": 3,
-      "rpdLimit": 4800,
-      "monthlyTokenBudget": "",
-      "supportsTools": true,
-      "supportsVision": false,
-      "supportsReasoning": true,
-      "tags": [
-        "unknown",
-        "free"
-      ],
-      "origInputPricePer1M": 1.4,
-      "origOutputPricePer1M": 4.4
     },
     {
       "platform": "router9",

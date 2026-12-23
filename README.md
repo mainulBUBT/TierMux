@@ -88,7 +88,7 @@ Details: [Routing](docs/ROUTING.md).
 ## Providers
 
 <!-- catalog:start -->
-**795 models** across **59 providers**, and the catalog updates itself —
+**786 models** across **59 providers**, and the catalog updates itself —
 new free models and whole new providers appear without an extension update.
 
 | | |
