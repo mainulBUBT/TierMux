@@ -20,9 +20,12 @@ export interface Skill {
 }
 
 function parseSkillFile(raw: string): { description: string; prompt: string } {
-  const m = /^---\s*\n([\s\S]*?)\n---\s*\n?([\s\S]*)$/.exec(raw);
+  // A UTF-8 BOM (Windows editors, `Out-File`) left the frontmatter unparsed: the description was
+  // empty in the `/` menu AND the literal `---\ndescription: …` block was sent to the model as
+  // part of the prompt (audit 2026-12-23).
+  const m = /^\uFEFF?---\s*\r?\n([\s\S]*?)\n---\s*(?:\r?\n)?([\s\S]*)$/.exec(raw);
   if (!m) return { description: '', prompt: raw.trim() };
-  const descMatch = /^description:\s*(.+)$/m.exec(m[1]);
+  const descMatch = /^description:[ \t]*(.+?)[ \t]*\r?$/m.exec(m[1]);
   const description = descMatch ? descMatch[1].trim().replace(/^(["'])(.*)\1$/, '$2') : '';
   return { description, prompt: m[2].trim() };
 }

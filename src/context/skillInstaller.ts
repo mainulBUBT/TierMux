@@ -1,6 +1,7 @@
 
 
 import { execFile } from 'child_process';
+import { utf8Stream } from '../util/utf8Stream';
 
 export interface InstallSkillResult {
   ok: boolean;
@@ -37,7 +38,12 @@ export function installSkillPackage(
       const output = [stdout, stderr].filter(Boolean).join('\n');
       resolve({ ok: !err, output: output || (err ? String(err) : '') });
     });
-    child.stdout?.on('data', (d) => onOutput(String(d)));
-    child.stderr?.on('data', (d) => onOutput(String(d)));
+    // A per-stream decoder: `String(chunk)` split a multi-byte character that straddled two
+    // chunks into U+FFFD, so the install log the panel streams showed black diamonds for any
+    // non-ASCII path or package description (audit 2026-12-23).
+    const out = utf8Stream();
+    const err = utf8Stream();
+    child.stdout?.on('data', (d) => onOutput(out.write(d)));
+    child.stderr?.on('data', (d) => onOutput(err.write(d)));
   });
 }

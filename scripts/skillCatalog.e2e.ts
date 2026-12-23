@@ -159,6 +159,16 @@ async function main() {
     ok('35. removing it takes the references with it', !fs.existsSync(pkg));
     ok('36. …and it stops being listed', !after.has('routes'));
     ok('37. the bundled one survives', after.has('design'));
+    // A BOM (Windows editors, `Out-File`) used to make the frontmatter unparseable: no description
+    // in the `/` menu, and the literal `---\ndescription: …` block shipped to the model as prompt.
+    // CRLF line endings must parse the same way. Audit 2026-12-23.
+    const bomPkg = path.join(ws, '.agents', 'skills', 'bom');
+    fs.mkdirSync(bomPkg, { recursive: true });
+    fs.writeFileSync(path.join(bomPkg, 'SKILL.md'), '\uFEFF---\r\ndescription: BOM skill\r\n---\r\nBody.');
+    const bom = list().get('bom');
+    ok('38. a BOM + CRLF skill keeps its description', bom?.description === 'BOM skill', JSON.stringify(bom?.description));
+    ok('39. …and never ships its frontmatter as prompt', bom?.prompt === 'Body.', JSON.stringify(bom?.prompt));
+
     fs.rmSync(extDir, { recursive: true, force: true });
     fs.rmSync(ws, { recursive: true, force: true });
   }
