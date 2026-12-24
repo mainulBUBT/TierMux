@@ -86,6 +86,10 @@ export interface ToolsetBindings {
   onPlanProposed?: (plan: ProposedPlan) => void;
   /** Installed skills; offered as the `skill` tool in every mode when any exist. */
   skills?: Skill[];
+  /** The parent turn's already-gathered rules + file/symbol map (getter so it is resolved at
+   *  call time, after the parent turn populated it). Passed to delegateTask sub-agents so a
+   *  delegated search does not start blind. */
+  projectContext?: () => import('../../../../context/promptContext').PromptContext | undefined;
   /** Live runCommand output tap — see CommandBindings.onToolOutput. Threaded into every mode's
    *  runCommand so plan/ask turns get the same streaming card preview. */
   onToolOutput?: (toolCallId: string, detail: string) => void;

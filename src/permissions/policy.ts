@@ -112,7 +112,10 @@ export function resolvePolicy(
     if (cmd && isReadOnlyCommand(cmd)) return Promise.resolve({ type: 'approved' });
     if (!requestApproval) return Promise.resolve({ type: 'denied', reason: 'no approval channel configured' });
     return requestApproval({ tool: call.toolName, input: call.input }).then((d) => {
-      return d === 'allow'
+      // 'allow-always' IS an approval: this branch used to accept only 'allow' and report
+      // 'user denied' on 'allow-always', so the model told the user they had refused a command
+      // they had just approved and went off retrying alternatives (audit 2026-12-24).
+      return d === 'allow' || d === 'allow-always'
         ? { type: 'approved' as const }
         : { type: 'denied' as const, reason: 'user denied' };
     });

@@ -16,6 +16,7 @@ import { allPlatformInfo, platformCarriesRawPdf, platformFlattensContent, setCus
 import type { ChatMessage, CatalogModel } from '../shared/types';
 import { classifyTask, type TaskKind } from '../agent/routing';
 import { RateTracker } from './rateTracker';
+import { isTpmBudgetMessage } from './tpmBudget';
 import { LatencyTracker } from './latencyTracker';
 import type { LatencyStore } from '../config/latencyStore';
 import { TIER_ORDER, tierOf, type ModelTier } from '../catalog/discovery';
@@ -468,7 +469,9 @@ export function noteModelFailure(platform: string, modelId: string, status: numb
       }
     }
   }
-  else if ((status === 400 || status === 413) && toolsOffered) sources.secrets.markToolIncompatible?.(platform as never, modelId);
+  // A 413 naming tokens-per-minute is the request size against THIS minute's token budget, not
+  // a tool rejection — never quarantine the model's tool calling for it (2026-12-24).
+  else if ((status === 400 || status === 413) && toolsOffered && !(status === 413 && isTpmBudgetMessage(message, status))) sources.secrets.markToolIncompatible?.(platform as never, modelId);
 }
 
 /** The model behind a catalog row, independent of who serves it: `openai/gpt-oss-120b` on

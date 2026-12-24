@@ -15,6 +15,8 @@ export interface DelegateBindings {
   sessionId?: string;
   requestId?: string;
   abortSignal?: AbortSignal;
+  /** Parent's already-gathered project rules + map, resolved when the tool runs. */
+  projectContext?: () => import('../../../../context/promptContext').PromptContext | undefined;
 }
 
 export function createDelegateTaskTool(bindings: DelegateBindings = {}) {
@@ -47,6 +49,7 @@ export function createDelegateTaskTool(bindings: DelegateBindings = {}) {
           sessionId: bindings.sessionId,
           requestId: bindings.requestId,
           abortSignal: bindings.abortSignal,
+          projectContext: bindings.projectContext?.(),
         });
         return `### Sub-agent report — ${result.agent} (${result.stepsCount} steps):\n\n${result.summary}`;
       } catch (e) {

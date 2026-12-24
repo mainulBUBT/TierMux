@@ -278,6 +278,125 @@ async function main() {
     const askRoute = createMockModel([{ text: 'ok' }] as never, 'ask-task-kind');
     const ar = await run(askRoute, 'ask', { messages: [{ role: 'user', content: 'update the cache handler' }] });
     ok('ask mode never routes ambiguous/action text as agent or coding', ar.taskKind === 'chat', ar.taskKind);
+
+    const altSpellings = createMockModel([
+      { toolCalls: [{ toolName: 'readFile', input: { path: 'A.php' } }] },
+      { toolCalls: [{ toolName: 'readFile', input: { path: './A.php', offset: 1, limit: 800 } }] },
+      { toolCalls: [{ toolName: 'readFile', input: { path: ['A.php'] } }] },
+      { text: 'done' },
+    ] as never, 'canonical-read-dedupe');
+    await run(altSpellings, 'ask');
+    const canonMsg = JSON.stringify(altSpellings.calls.at(-1)?.messages ?? '');
+    ok('readFile spellings of the default window share one cache entry and repeat count',
+      canonMsg.includes('Identical readFile call #3'), canonMsg.slice(canonMsg.indexOf('Identical readFile') - 5, canonMsg.indexOf('Identical readFile') + 60));
+
+    // Distinct command strings (distinct cache sigs, so cache never serves them) returning
+    // BYTE-IDENTICAL stdout must stop at SAME_OUTPUT_STEP_LIMIT (4) steps + ONE wrap-up.
+    // `cat ././A.php` variants have unique command strings but identical output bytes.
+    const spinSteps: Array<Record<string, unknown>> = [];
+    for (let i = 0; i < 8; i++) {
+      spinSteps.push({ toolCalls: [{ toolName: 'runCommand', input: { command: `cat ${'./'.repeat(i)}A.php` } }] });
+    }
+    spinSteps.push({ text: 'Same ranking every time; monthly seller data is not in this output.' });
+    const spinCmd = createMockModel(spinSteps as never, 'same-output-cmd-spin');
+    const sp = await run(spinCmd, 'agent');
+    ok('different runCommand strings returning identical output stop at 4 steps, then ONE wrap-up',
+      spinCmd.calls.length === 5 && (sp as { stopReason?: string }).stopReason === 'stuck' && sp.paused === true,
+      `calls=${spinCmd.calls.length}, stop=${String((sp as { stopReason?: string }).stopReason)}, paused=${sp.paused}`);
+
+    // Non-read-only runCommand (inline `$` script) runs fresh every time by design, but the exact
+    // same command run 4× in a row still trips the shared LoopMonitor.
+    let nonRoExecutions = 0;
+    const { dedupeReads: wrapDedupe } = await import('../src/agent/core/dedupeReads');
+    const { LoopMonitor: MonitorCtor } = await import('../src/agent/core/loopMonitor');
+    const mon = new MonitorCtor();
+    const wrapped = wrapDedupe({
+      runCommand: {
+        execute: async () => { nonRoExecutions++; return 'ok-table'; },
+      } as never,
+    }, mon);
+    for (let i = 0; i < 4; i++) {
+      await (wrapped.runCommand as { execute: (i: unknown, o: unknown) => Promise<unknown> }).execute({ command: 'node -e "const $x=1"' }, {});
+    }
+    ok('repeating an exact non-read-only command 4x trips LoopMonitor without caching it away',
+      nonRoExecutions === 4 && mon.stopped, `exec=${nonRoExecutions}, stopped=${mon.stopped}, reason=${mon.reason}`);
+
+    // Distinct output multisets must never share a fingerprint (a space-join collision once
+    // existed when one output ended in " B" and another started with "B ").
+    const { commandOutputFingerprint: fpOf } = await import('../src/agent/core/loopMonitor');
+    const fpA = fpOf([
+      { toolName: 'runCommand', output: 'A'.repeat(40) + ' B' },
+      { toolName: 'runCommand', output: 'C'.repeat(40) },
+    ]);
+    const fpB = fpOf([
+      { toolName: 'runCommand', output: 'A'.repeat(40) },
+      { toolName: 'runCommand', output: 'B ' + 'C'.repeat(40) },
+    ]);
+    ok('distinct runCommand output multisets have distinct fingerprints',
+      !!fpA && !!fpB && fpA !== fpB);
+
+    // QA 2026-12-24: whitespace INSIDE quotes is significant — `echo "a  b"` and `echo "a b"`
+    // are different commands. Collapsing all whitespace made them share one cache entry and
+    // served the first one's output for the second.
+    const { canonicalToolSig: sigOf } = await import('../src/agent/core/dedupeReads');
+    ok('runCommand signatures keep whitespace inside quotes distinct',
+      sigOf('runCommand', { command: 'echo "a  b"' }) !== sigOf('runCommand', { command: 'echo "a b"' })
+      && sigOf('runCommand', { command: "printf 'x  y'" }) !== sigOf('runCommand', { command: "printf 'x y'" }));
+    ok('runCommand signatures still fold unquoted whitespace spellings together',
+      sigOf('runCommand', { command: 'git   status\t--short' }) === sigOf('runCommand', { command: 'git status --short' }));
+    {
+      const m2 = new MonitorCtor();
+      let quotedRuns = 0;
+      const w2 = wrapDedupe({
+        runCommand: {
+          execute: async (inp: unknown) => { quotedRuns++; return `out:${(inp as { command: string }).command}`; },
+        } as never,
+      }, m2);
+      const execCmd = (w2.runCommand as { execute: (i: unknown, o: unknown) => Promise<unknown> }).execute;
+      await execCmd({ command: 'echo "a  b"' }, {});
+      const second = await execCmd({ command: 'echo "a b"' }, {});
+      ok('a quoted-whitespace variant is executed fresh, never served from the other one\'s cache',
+        quotedRuns === 2 && second === 'out:echo "a b"', `runs=${quotedRuns} second=${JSON.stringify(second)}`);
+    }
+
+    // QA 2026-12-24: a step that issues the SAME read twice in parallel must execute it once
+    // and the second result must carry the cache note (previously both ran; the second missed
+    // `seen` because the first had not finished yet).
+    {
+      const m3 = new MonitorCtor();
+      let diskReads = 0;
+      const w3 = wrapDedupe({
+        readFile: {
+          execute: async () => { diskReads++; await new Promise((r) => setTimeout(r, 5)); return 'file-body'; },
+        } as never,
+      }, m3);
+      const execRead = (w3.readFile as { execute: (i: unknown, o: unknown) => Promise<unknown> }).execute;
+      const [a, b] = await Promise.all([
+        execRead({ path: 'A.php' }, {}),
+        execRead({ path: 'A.php' }, {}),
+      ]);
+      ok('parallel identical reads execute the underlying tool ONCE',
+        diskReads === 1, `diskReads=${diskReads}`);
+      ok('the concurrent duplicate gets the cache note and the content',
+        String(a) === 'file-body' && String(b).includes('Identical readFile call #2') && String(b).includes('file-body'),
+        `a=${JSON.stringify(a).slice(0, 40)} b=${JSON.stringify(b).slice(0, 60)}`);
+    }
+
+    // QA 2026-12-24: control tools in READ_ONLY_TOOLS (todoWrite, askUser, delegateTask …) are
+    // never cached and never counted as repeat reads.
+    {
+      const m4 = new MonitorCtor();
+      let todoRuns = 0;
+      const w4 = wrapDedupe({
+        todoWrite: {
+          execute: async () => { todoRuns++; return 'ok'; },
+        } as never,
+      }, m4);
+      const execTodo = (w4.todoWrite as { execute: (i: unknown, o: unknown) => Promise<unknown> }).execute;
+      for (let i = 0; i < 5; i++) await execTodo({ todos: [] }, {});
+      ok('repeated todoWrite is neither cached nor counted as a repeat read',
+        todoRuns === 5 && !m4.stopped, `runs=${todoRuns} stopped=${m4.stopped} reason=${m4.reason}`);
+    }
   }
 
   fs.rmSync(root, { recursive: true, force: true });

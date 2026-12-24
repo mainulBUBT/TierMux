@@ -101,9 +101,10 @@ async function main(): Promise<void> {
   ok('4f. the report reaches the parent', wrapped.summary.includes('secret-token-123'), wrapped.summary.slice(0, 100));
 
   // ── 4g. Default step cap is 30, not the old 8-step fallback ───────────────
+  // Distinct reads per step: this tests the step budget, not the repeat guard (4i covers that).
   const defaultModel = createMockModel([
-    ...Array.from({ length: 29 }, () => ({
-      toolCalls: [{ toolName: 'readFile', input: { path: 'notes.txt', offset: 1, limit: 1 } }],
+    ...Array.from({ length: 29 }, (_, i) => ({
+      toolCalls: [{ toolName: 'readFile', input: { path: 'notes.txt', offset: i + 1, limit: 1 } }],
     })),
     { text: 'Report: reached the default 30-step budget.' },
   ], 'subagent-default');
@@ -114,6 +115,61 @@ async function main(): Promise<void> {
   const defaultChoice = (defaultModel.calls[29]?.toolChoice as { type?: string } | undefined)?.type;
   ok('4g. default step cap is 30', defaulted.stepsCount === 30, `steps=${defaulted.stepsCount}`);
   ok('4h. the default final step is tool-less', defaultChoice === 'none', JSON.stringify(defaultModel.calls[29]?.toolChoice));
+
+  // ── 4i. Repeat spin stops at the guard (not 30 steps) and writes one real report ──
+  // Includes alternate spellings of the SAME default read ({path} vs ./path + offset 1 +
+  // limit 800) — canonical dedupe must count them as one repeated read.
+  const spinModel = createMockModel([
+    { toolCalls: [{ toolName: 'readFile', input: { path: 'notes.txt' } }] },
+    { toolCalls: [{ toolName: 'readFile', input: { path: './notes.txt', offset: 1, limit: 800 } }] },
+    { toolCalls: [{ toolName: 'readFile', input: { path: ['notes.txt'] } }] },
+    { toolCalls: [{ toolName: 'readFile', input: { path: 'notes.txt' } }] },
+    { text: 'Partial report: notes.txt:1 holds secret-token-123; nothing else was confirmed.' },
+  ], 'subagent-spin');
+  const spin = await runWithWorkspaceRoot(ws.root, () => runSubagent({
+    task: 'Find the token.', model: spinModel as never,
+  }));
+  ok('4i. repeat spin stops at the 4th identical read instead of burning 30 steps',
+    spin.stepsCount === 4 && spinModel.calls.length === 5, `steps=${spin.stepsCount} calls=${spinModel.calls.length}`);
+  ok('4j. stuck wrap-up offers NO tools and returns its synthesis, not concatenated narration',
+    spinModel.calls[4]?.tools.length === 0 && spin.summary.includes('Partial report: notes.txt:1 holds secret-token-123'),
+    JSON.stringify({ tools: spinModel.calls[4]?.tools, summary: spin.summary.slice(0, 120) }));
+
+  // ── 4l. A THROWN tool error feeds the sub-agent's failure streak — QA 2026-12-24 ───────
+  // Tool execution throws surface as `tool-error` parts in step.content, NOT as toolResults.
+  // The sub-agent's onStepEnd only read toolResults, so a model re-throwing the same call kept
+  // going until maxSteps. Path escapes the workspace → resolveReadablePath throws.
+  const throwModel = createMockModel([
+    { toolCalls: [{ toolName: 'readFile', input: { path: '../outside.txt' } }] },
+    { toolCalls: [{ toolName: 'readFile', input: { path: '../outside.txt' } }] },
+    { toolCalls: [{ toolName: 'readFile', input: { path: '../outside.txt' } }] },
+    { text: 'Report: could not read ../outside.txt — the path is outside the workspace.' },
+  ], 'subagent-throw');
+  const thrown = await runWithWorkspaceRoot(ws.root, () => runSubagent({
+    task: 'Read ../outside.txt.', model: throwModel as never,
+  }));
+  ok('4l. a thrown tool error repeated stops at the failure guard, not the 30-step cap',
+    thrown.stepsCount === 3 && throwModel.calls.length === 4,
+    `steps=${thrown.stepsCount} calls=${throwModel.calls.length}`);
+  ok('4l. the stuck sub-agent still writes its report (wrap-up offers no tools)',
+    throwModel.calls[3]?.tools.length === 0 && thrown.summary.includes('outside the workspace'),
+    JSON.stringify({ tools: throwModel.calls[3]?.tools, summary: thrown.summary.slice(0, 100) }));
+
+  // ── 4k. Sub-agent inherits the parent turn's project rules and symbol map ──────
+  const ctxModel = createMockModel([{ text: 'done' }], 'subagent-context');
+  await runWithWorkspaceRoot(ws.root, () => runSubagent({
+    task: 'Where is billing?', model: ctxModel as never,
+    projectContext: {
+      rules: 'Billing modules always live under Modules/Billing (custom rule).',
+      memory: '',
+      env: { date: '2026-12-24', os: 'darwin' },
+      symbolMap: 'Modules/Billing/Invoice.php — InvoiceService, placeOrder',
+    },
+  }));
+  const seenInInstructions = JSON.stringify(ctxModel.calls[0]?.messages);
+  ok('4k. sub-agent sees project rules and parent symbol map in its instructions',
+    seenInInstructions.includes('Modules/Billing (custom rule)') && seenInInstructions.includes('InvoiceService'),
+    seenInInstructions.slice(0, 240));
 
   // ── 5. Validation — no model call on an empty task ────────────────────────
   const tool = buildV3ToolSet('agent').delegateTask;

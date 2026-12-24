@@ -17,6 +17,7 @@ import { platformFlattensContent, resolveProvider } from '../../providers';
 import { ProviderHttpError } from '../../providers/base';
 import { selectModel, setModelSources, soonestRecoveryMs, getApiKeysFor, recordOutcome, recordRequest, recordLatency, noteModelFailure, noteQuotaHeaders, noteRetryAfter, isModelUnavailable, isFreeTierRefusal, noteFreeTierExhausted, rationaleForServed, isInCooldown, findCatalogModel, type ModelSources, type SelectionRationale } from '../../router/picker';
 import { estimateMessagesTokens, estimateTokens } from '../budget';
+import { isTpmBudgetError, learnTpmCapFromError, planTpmRetry, requestMessagesForTpmCap } from '../../router/tpmBudget';
 import { ThinkStripper, stripThinkTags, reasoningFromDelta } from '../../util/thinkTags';
 import { adoptInlineToolCalls, foldNamelessToolCalls, sanitizeToolName } from '../toolArgs';
 import { diagLog } from '../../util/diag';
@@ -641,12 +642,14 @@ export async function resolveCandidates(
 /** A declared window must hold the prompt plus this much room for the reply. */
 const CONTEXT_HEADROOM = 1.25;
 
-/** The conversation, not the candidate, is the failure: 413s outright, and the 400s whose text
- *  names the prompt size. Walking the rest of the chain with the SAME oversized prompt re-buys
- *  the same answer from every too-small model (preferFittingWindows only demotes them to the
- *  tail, it never drops them). Exported for e2e. */
+/** The conversation's context size, not the candidate's per-minute quota, is the failure: bare
+ *  413s and the 400s whose text names the context window. A 413 naming TPM/tokens-per-minute is a
+ *  per-MINUTE budget on an otherwise roomy model (e.g. Groq 8k TPM on a 128k model) and is
+ *  EXCLUDED here so dropUnfit never drops big-context candidates over a per-minute cap. Exported
+ *  for e2e. */
 export function isContextOverflow(e: unknown): boolean {
   return e instanceof ProviderHttpError
+    && !isTpmBudgetError(e)
     && (e.status === 413
       || (e.status === 400 && /context length|context window|too many tokens|maximum context|prompt is too long|tokens.*exceed|exceeds.*tokens/i.test(e.message)));
 }
@@ -929,8 +932,16 @@ function createPickerProvider(providerOpts: RouterProviderOptions): LanguageMode
           // its sibling key — the next candidate is the failover, not key #2 (2026-12-13).
           // Fast failures never get near the deadline, so ordinary key rotation is untouched.
           if (keyIndex > 0 && Date.now() - startedAt > chainDeadlineMs()) break;
-          try {
-          const data = await provider.chatCompletion(apiKey, candidateSeesImages(c) ? messages : withoutToolImages(messages), c.modelId, {
+          const baseMessages = candidateSeesImages(c) ? messages : withoutToolImages(messages);
+          const toolTokens = tools ? estimateTokens(JSON.stringify(tools)) : 0;
+          const preFit = requestMessagesForTpmCap(c.platform, c.modelId, keyIndex, baseMessages, toolTokens);
+          if (preFit.skip) {
+            attempts.push(`${c.platform}::${c.modelId} ${preFit.reason}`);
+            diagLog('rp.tpm', `${c.platform}::${c.modelId} skipped pre-flight — ${preFit.reason}`);
+            continue;
+          }
+          if (preFit.trimmed) diagLog('rp.tpm', `${c.platform}::${c.modelId} pre-fitted to learned TPM cap (~${preFit.tokensBefore} → ~${preFit.tokensAfter} tokens)`);
+          const send = (reqMessages: ChatMessage[]) => provider.chatCompletion(apiKey, reqMessages, c.modelId, {
             temperature: options.temperature,
             max_tokens: options.maxOutputTokens,
             tools,
@@ -946,6 +957,18 @@ function createPickerProvider(providerOpts: RouterProviderOptions): LanguageMode
             timeoutMs: connectTimeoutFor(c.platform),
             onResponseHeaders: (h: Headers) => noteQuotaHeaders(c.platform, c.modelId, h),
           });
+          try {
+          let data;
+          try {
+            data = await send(preFit.messages);
+          } catch (firstErr) {
+            const plan = isTpmBudgetError(firstErr)
+              ? planTpmRetry({ platform: c.platform, modelId: c.modelId, keyIndex, error: firstErr, attemptMessages: preFit.messages, baselineMessages: baseMessages, toolTokens, aborted: options.abortSignal?.aborted })
+              : undefined;
+            if (!plan?.retryMessages) throw firstErr;
+            diagLog('rp.tpm', `${c.platform}::${c.modelId} TPM 413 — retrying once with fitted prompt (~${plan.tokensBefore} → ~${plan.tokensAfter} tokens)`);
+            data = await send(plan.retryMessages);
+          }
           recordRequest(c.platform, c.modelId);
           reportServed(c, provider.runtimeName);
           // Reported even when the gateway omits usage: this model SERVED, and the footer says
@@ -989,8 +1012,14 @@ function createPickerProvider(providerOpts: RouterProviderOptions): LanguageMode
             }
             lastError = e;
             candidateError = e;
-            recordOutcome(c.platform, c.modelId, false);
-            noteModelFailure(c.platform, c.modelId, e instanceof ProviderHttpError ? e.status : undefined, !!tools?.length, e instanceof Error ? e.message : undefined);
+            if (isTpmBudgetError(e)) {
+              // Healthy model, unshrinkable request for THIS minute's TPM cap. Neither modelHealth
+              // cooldown (recordOutcome) nor noteModelFailure's 413+tools tool quarantine applies.
+              learnTpmCapFromError(c.platform, c.modelId, keyIndex, e);
+            } else {
+              recordOutcome(c.platform, c.modelId, false);
+              noteModelFailure(c.platform, c.modelId, e instanceof ProviderHttpError ? e.status : undefined, !!tools?.length, e instanceof Error ? e.message : undefined);
+            }
             noteCandidateRefusal(c, e, deadPlatforms, !!apiKey, refusals);
             if (isFailoverWorthy(e)) {
               providerOpts.onFailover?.(`${c.platform}::${c.modelId}`, e instanceof Error ? e.message : String(e));
@@ -1022,6 +1051,7 @@ function createPickerProvider(providerOpts: RouterProviderOptions): LanguageMode
     async doStream(options: LanguageModelV4CallOptions): Promise<LanguageModelV4StreamResult> {
       const messages = toRouterMessages(options.prompt);
       const tools = toRouterTools(options.tools);
+      const toolTokens = tools ? estimateTokens(JSON.stringify(tools)) : 0;
       const sel: { rationale?: SelectionRationale } = {};
       const promptTokens = estimateMessagesTokens(messages) + (tools ? estimateTokens(JSON.stringify(tools)) : 0);
       const waited = { ms: 0 };
@@ -1060,6 +1090,10 @@ function createPickerProvider(providerOpts: RouterProviderOptions): LanguageMode
         const deadPlatforms = new Set<string>();
         const refusals: FreeTierRefusals = { anonymous: false, keyed: false };
         const attempts: string[] = [];
+        // Candidates whose TPM 413 could not be shrunk away this step. Kept OUT of model cooldown
+        // (the model is healthy), but excluded if this step later re-resolves its chain so the
+        // capacity-wait loop can never spin re-buying the same 413.
+        const tpmFailedModels = new Set<string>();
         let startedAt = Date.now();
         // Candidates actually dialled this step — the chain deadline may not refuse the first
         // failover (see chainDeadlineMs): the silent-head gate and the deadline are both 60s
@@ -1112,9 +1146,12 @@ function createPickerProvider(providerOpts: RouterProviderOptions): LanguageMode
           const c = candidates[index];
           const provider = c && resolveProvider(c.platform, c.modelId);
           const apiKey = c?.apiKeys[0];
-          if (!c || !provider || !apiKey || deadPlatforms.has(c.platform)) return undefined;
+          if (!c || !provider || !apiKey || deadPlatforms.has(c.platform) || tpmFailedModels.has(`${c.platform}::${c.modelId}`)) return undefined;
+          const standbyBase = candidateSeesImages(c) ? messages : withoutToolImages(messages);
+          const standbyFit = requestMessagesForTpmCap(c.platform, c.modelId, 0, standbyBase, toolTokens);
+          if (standbyFit.skip) return undefined; // fixed prompt already exceeds its learned TPM cap
           const ctl = new AbortController();
-          const iterator = provider.streamChatCompletion(apiKey, candidateSeesImages(c) ? messages : withoutToolImages(messages), c.modelId, {
+          const iterator = provider.streamChatCompletion(apiKey, standbyFit.messages, c.modelId, {
             temperature: options.temperature,
             max_tokens: options.maxOutputTokens,
             tools,
@@ -1191,7 +1228,7 @@ function createPickerProvider(providerOpts: RouterProviderOptions): LanguageMode
             await extend();
             if (i >= candidates.length) {
               if (textStarted || reasoningStarted) break;
-              if (!networkRetried && isNetworkDrop(lastError)) {
+              if (!networkRetried && isNetworkDrop(lastError) && tpmFailedModels.size === 0) {
                 networkRetried = true;
                 diagLog('rp.networkRetry', `every candidate dropped — one retry in ${NETWORK_RETRY_MS}ms`);
                 await abortableSleep(NETWORK_RETRY_MS, options.abortSignal);
@@ -1199,7 +1236,10 @@ function createPickerProvider(providerOpts: RouterProviderOptions): LanguageMode
                 continue;
               }
               if (!(await waitForCapacity(waited, options.abortSignal))) break;
-              candidates.push(...preferFittingWindows(await resolveCandidates(providerOpts, sel), promptTokens));
+              const fresh = preferFittingWindows(await resolveCandidates(providerOpts, sel), promptTokens)
+                .filter((cand) => !tpmFailedModels.has(`${cand.platform}::${cand.modelId}`));
+              if (fresh.length === 0) break; // nothing left that can serve this step — never spin
+              candidates.push(...fresh);
               startedAt = Date.now();
               dialedCandidates = 0;
               i--;
@@ -1207,6 +1247,7 @@ function createPickerProvider(providerOpts: RouterProviderOptions): LanguageMode
             }
           }
           const c = candidates[i];
+          if (tpmFailedModels.has(`${c.platform}::${c.modelId}`)) continue;
           const provider = resolveProvider(c.platform, c.modelId);
           if (!provider) continue;
           // A live standby for this candidate is already answering — the deadline does not refuse it.
@@ -1236,6 +1277,16 @@ function createPickerProvider(providerOpts: RouterProviderOptions): LanguageMode
             // sibling key — the next candidate is the failover, not key #2 (2026-12-13). Fast
             // failures (429) stay far under the deadline, so key rotation is untouched.
             if (keyIndex > 0 && Date.now() - startedAt > chainDeadlineMs()) break;
+            const baseMessages = candidateSeesImages(c) ? messages : withoutToolImages(messages);
+            const preFit = requestMessagesForTpmCap(c.platform, c.modelId, keyIndex, baseMessages, toolTokens);
+            if (preFit.skip) {
+              attempts.push(`${c.platform}::${c.modelId} ${preFit.reason}`);
+              diagLog('rp.tpm', `${c.platform}::${c.modelId} skipped pre-flight — ${preFit.reason}`);
+              continue;
+            }
+            if (preFit.trimmed) diagLog('rp.tpm', `${c.platform}::${c.modelId} pre-fitted to learned TPM cap (~${preFit.tokensBefore} → ~${preFit.tokensAfter} tokens)`);
+            let tpmRetryMessages: ChatMessage[] | undefined;
+            let tpmRetried = false;
           try {
             // Everything the reasoning channel carried — feeds the nudge decision and the
             // last-resort fold below.
@@ -1275,9 +1326,10 @@ function createPickerProvider(providerOpts: RouterProviderOptions): LanguageMode
               const base = sees ? messages : withoutToolImages(messages);
               const toolImages = messages.filter((m) => m.role === 'user' && Array.isArray(m.content) && JSON.stringify(m.content).includes(TOOL_IMAGE_LEAD)).length;
               if (toolImages) diagLog('rp.toolImage', `${toolImages} tool image(s) → ${c.platform}::${c.modelId} ${sees ? 'as pixels' : 'as a note (no vision)'}`);
+              const attemptBase = tpmRetryMessages ?? preFit.messages;
               const attemptMessages = nudged
-                ? [...base, { role: 'user' as const, content: 'You produced reasoning but no final answer and called no tool. Reply now with your final answer to the user — concise, no meta-commentary, no tool calls.' }]
-                : base;
+                ? [...attemptBase, { role: 'user' as const, content: 'You produced reasoning but no final answer and called no tool. Reply now with your final answer to the user — concise, no meta-commentary, no tool calls.' }]
+                : attemptBase;
 
               // Stall failover, two gates. Headers gate: no chunk AT ALL within ttftGateMsFor ⇒
               // abandon. Content gate: armed on the FIRST chunk, so a stream that heartbeats
@@ -1451,7 +1503,22 @@ function createPickerProvider(providerOpts: RouterProviderOptions): LanguageMode
                 // re-buying the whole answer. Before that frame the same error is a cut reply.
                 if (sawFinish && isConnectionDrop(e)) {
                   diagLog('rp.candidate', `${c.platform}::${c.modelId} connection dropped after its finish frame — keeping the reply`);
-                } else if (!loopCut) throw e;
+                } else if (!loopCut) {
+                  // TPM 413 arrives before any answer bytes: learn the per-minute cap and retry
+                  // THIS model once with a baseline-derived fitted prompt before giving up on it.
+                  // Nothing has reached the UI, so retrying in place is invisible and duplicate-free.
+                  if (!tpmRetried && !nudged && !adopted && lostRace !== c && !options.abortSignal?.aborted
+                    && textAccum.length === 0 && acc.size === 0 && !reasoningAccum.trim() && isTpmBudgetError(e)) {
+                    const plan = planTpmRetry({ platform: c.platform, modelId: c.modelId, keyIndex, error: e, attemptMessages, baselineMessages: base, toolTokens });
+                    if (plan.retryMessages) {
+                      tpmRetried = true;
+                      tpmRetryMessages = plan.retryMessages;
+                      diagLog('rp.tpm', `${c.platform}::${c.modelId} TPM 413 — retrying once with fitted prompt (~${plan.tokensBefore} → ~${plan.tokensAfter} tokens)`);
+                      continue; // finally clears timers and closes the failed iterator first
+                    }
+                  }
+                  throw e;
+                }
               } finally {
                 // ALWAYS clear, including the throw-before-first-chunk path. A candidate
                 // that fails to connect (the common 429/5xx) skipped the old post-loop
@@ -1576,8 +1643,13 @@ function createPickerProvider(providerOpts: RouterProviderOptions): LanguageMode
             lastError = e;
             candidateError = e;
             diagLog('rp.candidate', `${c.platform}::${c.modelId} failed after ${Date.now() - candidateStart}ms`);
-            recordOutcome(c.platform, c.modelId, false);
-            noteModelFailure(c.platform, c.modelId, e instanceof ProviderHttpError ? e.status : undefined, !!tools?.length, e instanceof Error ? e.message : undefined);
+            if (isTpmBudgetError(e)) {
+              learnTpmCapFromError(c.platform, c.modelId, keyIndex, e);
+              tpmFailedModels.add(`${c.platform}::${c.modelId}`);
+            } else {
+              recordOutcome(c.platform, c.modelId, false);
+              noteModelFailure(c.platform, c.modelId, e instanceof ProviderHttpError ? e.status : undefined, !!tools?.length, e instanceof Error ? e.message : undefined);
+            }
             noteCandidateRefusal(c, e, deadPlatforms, !!apiKey, refusals);
             // A pinned model runs alone (2026-08-31): its dropped connection is its own visible
             // failure — no failover notice for a continuation that cannot happen.

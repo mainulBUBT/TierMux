@@ -34,6 +34,10 @@ async function main() {
   ok('agent prompt without a sketch adds no block (lean Q&A)', !composeSystemPrompt('agent', ctx).includes('<project_files>'));
   ok('ask prompt without a sketch adds no block', !composeSystemPrompt('ask', ctx).includes('<project_files>'));
   ok('plan stays names-only (no symbol section)', !composeSystemPrompt('plan', { ...ctx, symbolMap: 'src/app.ts — alpha, Widget' }).includes('Source files with their definitions'));
+  ok('plan big tree (directory counts only) ALSO carries the symbol sketch', (() => {
+    const p = composeSystemPrompt('plan', { ...ctx, fileMap: formatFileMap(many), symbolMap: 'app/Module1/File3.php — run, boot' });
+    return p.includes('app/Module0/ (15)') && p.includes('app/Module1/File3.php — run, boot');
+  })());
   ok('agent with a sketch shows it', composeSystemPrompt('agent', { ...ctx, symbolMap: 'src/app.ts — alpha, Widget' }).includes('Source files with their definitions'));
   ok('no map, no block', !composeSystemPrompt('plan', { ...ctx, fileMap: undefined }).includes('<project_files>'));
 

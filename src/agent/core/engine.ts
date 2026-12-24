@@ -29,13 +29,14 @@ import { resolvePolicy, policyFromSettings } from '../../permissions/policy';
 import { recordOutcome, findCatalogModel, peekTopModel } from '../../router/picker';
 import { resolveExecutionProfile } from '../executionProfile';
 import { composeSystemPrompt } from '../../context/system';
-import { gatherPromptContext } from '../../context/promptContext';
+import { gatherPromptContext, type PromptContext } from '../../context/promptContext';
 import { symbolBudgetForWindow } from '../../context/fileMap';
 import { diagLog } from '../../util/diag';
 import type { WorkReportData } from '../../shared/workReport';
 import { classifyConversation, attachmentKindsFromContent, type TaskKind } from '../routing';
 import { contentToString } from '../content';
 import { dedupeReads } from './dedupeReads';
+import { LoopMonitor } from './loopMonitor';
 
 /** Near-deterministic tool calls; not 0 — greedy decoding sent a free model into a repetition loop (2026-09-06). */
 const TOOL_CALL_TEMPERATURE = 0.2;
@@ -278,23 +279,6 @@ const DEFAULT_LINT_FIX_ROUNDS = 1;
 const DEFAULT_REVIEW_GATE = true;
 const REVIEW_MIN_FILES = 2;
 
-/** Identical failing tool call this many times IN A ROW ⇒ not progressing. Three, not two: one
- *  legitimate retry after a re-read is still a decision; a third identical failure is not. */
-const REPEAT_FAILURE_LIMIT = 3;
-/** Identical read-only call this many times in a turn ⇒ a loop; the turn pauses. The second and
- *  later copies never re-run — the cached result comes back with a note. Live repro 2026-09-06:
- *  grep "distance" 15×, readFile of the same file 8×, three minutes, no answer. */
-const REPEAT_READ_LIMIT = 4;
-
-/** True when a tool RESULT is a failure — either the SDK's tool-error state or the v3
- *  contract's `{ error }` return, which the SDK reports as an ordinary json result. */
-function isFailureOutput(output: unknown): boolean {
-  if (typeof output !== 'object' || output === null) return false;
-  const o = output as { type?: unknown; value?: unknown };
-  if (o.type === 'error-text' || o.type === 'error-json') return true;
-  const v = o.type === 'json' || o.type === 'text' ? o.value : output;
-  return typeof v === 'object' && v !== null && 'error' in (v as Record<string, unknown>);
-}
 
 /** Tool calls of a FINISHED step that got neither a result nor an error part, so nothing will ever
  *  settle them. Repro (readLoop 3d, ai 7.0.181): a step whose stream ended without its completion
@@ -394,8 +378,16 @@ export async function runTurn(_router: unknown, opts: AgentOpts): Promise<AgentR
   diagLog('engine.taskKind', taskKind);
   // exitPlanMode's validated structure; the host renders the plan card from it. Last call wins.
   let proposedPlan: ProposedPlan | undefined;
-  /** The signature that tripped REPEAT_FAILURE_LIMIT or REPEAT_READ_LIMIT — the stop condition's trigger. */
+  /** The single no-progress monitor — shared with dedupeReads and polled by StopCondition.
+   *  `stuckSignature` is mirrored from it for reporting (stuck wrap-up, stopReason, gate skips). */
+  const loopMonitor = new LoopMonitor();
   let stuckSignature: string | undefined;
+  const syncStuck = (): void => {
+    if (loopMonitor.stopped && !stuckSignature) {
+      stuckSignature = loopMonitor.reason ?? 'stuck';
+      diagLog('engine.stuck', `${stuckSignature.slice(0, 120)} — stopping the turn (resumable)`);
+    }
+  };
   /** The user skipped an askUser card (agent/ask). A skip is a "no": the turn ends on that step
    *  and no continuation pass runs — "proceed with the safest approach" read as consent and the
    *  agent went on to edit (live report 2026-09-29). Plan mode keeps its re-ask/assumption rule. */
@@ -404,7 +396,10 @@ export async function runTurn(_router: unknown, opts: AgentOpts): Promise<AgentR
   /** The task list as it stands: inherited on a Continue, replaced by each todoWrite. Drives
    *  the audit gate and the caller's remaining-items note. */
   let lastTodos: TodoItem[] | undefined = opts.todos;
+  /** Filled once promptCtx is gathered below; delegateTask reads it through the getter at call time. */
+  let sharedPromptContext: PromptContext | undefined;
   const deduped = dedupeReads(buildV3ToolSet(opts.mode, {
+    projectContext: () => sharedPromptContext,
     abortSignal: opts.abortSignal,
     sessionId: opts.sessionId,
     requestId: opts.requestId,
@@ -426,12 +421,7 @@ export async function runTurn(_router: unknown, opts: AgentOpts): Promise<AgentR
       if (!served.platform || !served.model) return false;
       try { return findCatalogModel(served.platform, served.model)?.supportsVision === true; } catch { return false; }
     },
-  }) as ToolSet, (sig, count) => {
-    if (count >= REPEAT_READ_LIMIT && !stuckSignature) {
-      stuckSignature = sig;
-      diagLog('engine.stuck', `${sig.slice(0, 80)} repeated ${count}× — stopping the turn (resumable)`);
-    }
-  }, opts.readCache);
+  }) as ToolSet, loopMonitor, opts.readCache);
 
   // Hooks wrap OUTSIDE dedupeReads: a hook-denied call must not be served from the read cache,
   // and PostToolUse observes every real execution. Consent-gated project hooks + always-trusted
@@ -495,9 +485,7 @@ export async function runTurn(_router: unknown, opts: AgentOpts): Promise<AgentR
   const maxSteps = rawMaxSteps === 0 ? Infinity : Math.max(1, rawMaxSteps);
   /** Set when the step cap cut the turn while the model was still calling tools. */
   let hitStepCap = false;
-  /** `toolName+input` → consecutive failure count, turn-scoped across continuation passes. */
-  const failureCounts = new Map<string, number>();
-  const notMakingProgress: StopCondition<ToolSet> = () => stuckSignature !== undefined;
+  const notMakingProgress: StopCondition<ToolSet> = () => { syncStuck(); return loopMonitor.stopped; };
   // ai v7 consumeStream() RESOLVES on stream errors (they go to its onError option) — the
   // try/catch below never sees provider failures; captured here for the post-pass guard.
   let streamError: string | undefined;
@@ -579,10 +567,12 @@ export async function runTurn(_router: unknown, opts: AgentOpts): Promise<AgentR
   // sketch's budget comes from the turn's model class (autoHead = the picker's head; a pin
   // resolves its own window below in currentProfile, but the sketch is composed pre-turn).
   const sessionFilesBlock = await opts.sessionFiles?.().catch(() => undefined);
-  const symbolBudget = opts.mode === 'agent' || opts.mode === 'ask'
-    ? symbolBudgetForWindow(autoHead?.contextWindow)
-    : undefined;
-  const system = composeSystemPrompt(opts.mode, await gatherPromptContext(symbolBudget), opts.todos,
+  // Plan also computes a symbolBudget: composeSystemPrompt only renders it when fileMap shrank to
+  // directory counts (>200 files, where Plan otherwise gets zero filenames).
+  const symbolBudget = symbolBudgetForWindow(currentProfile().contextWindow);
+  const promptCtx = await gatherPromptContext(symbolBudget);
+  sharedPromptContext = promptCtx;
+  const system = composeSystemPrompt(opts.mode, promptCtx, opts.todos,
     opts.mode === 'agent' ? getMcpManager()?.instructions() : undefined)
     + (sessionFilesBlock ? `\n\n${sessionFilesBlock}` : '');
   // ── Steering (ai v7): a message the user sends while the turn is running joins the model's input
@@ -779,7 +769,7 @@ export async function runTurn(_router: unknown, opts: AgentOpts): Promise<AgentR
         const errorParts = (step.content as Array<
           { type?: string; toolCallId?: string; toolName?: string; input?: unknown; error?: unknown }
         >).filter((p) => p.type === 'tool-error' && p.toolCallId);
-        const failed = new Set(errorParts.map((p) => p.toolName).filter((n): n is string => !!n));
+        const failed = new Set(errorParts.map((p) => p.toolCallId as string));
         for (const ep of errorParts) {
           // A 'tool-error' part (e.g. args the SDK couldn't repair, see repair.ts) never appears
           // in step.toolResults — the SDK excludes it there — so without this its 'running' event
@@ -798,7 +788,7 @@ export async function runTurn(_router: unknown, opts: AgentOpts): Promise<AgentR
           opts.onTool(ev);
         }
         for (const tr of step.toolResults ?? []) {
-          const isFailed = failed.has(tr.toolName);
+          const isFailed = failed.has(tr.toolCallId);
           const ev: ToolEvent = {
             toolCallId: tr.toolCallId,
             name: tr.toolName,
@@ -809,27 +799,28 @@ export async function runTurn(_router: unknown, opts: AgentOpts): Promise<AgentR
           toolEvents.push(ev);
           opts.onTool(ev);
 
-          // No-progress counting: identical bytes in + error out, REPEAT_FAILURE_LIMIT times IN A
-          // ROW; the tool's reason is never read. ANY success clears the WHOLE table (foundation
-          // 27b). A fail/succeed/fail alternation never trips this — the step cap is the backstop.
-          const signature = `${tr.toolName}:${JSON.stringify(tr.input ?? null)}`;
-          if (!isFailed && !isFailureOutput(tr.output)) {
-            failureCounts.clear();
-            continue;
-          }
-          const n = (failureCounts.get(signature) ?? 0) + 1;
-          failureCounts.set(signature, n);
-          if (n >= REPEAT_FAILURE_LIMIT && !stuckSignature) {
-            stuckSignature = signature;
-            diagLog('engine.stuck', `${tr.toolName} failed ${n}× with identical input — stopping the turn (resumable)`);
-          }
         }
+        loopMonitor.noteStep((step.toolResults ?? []).map((tr) => ({
+          toolName: tr.toolName,
+          input: tr.input,
+          output: tr.output,
+          sdkError: failed.has(tr.toolCallId),
+        })));
+        syncStuck();
         // Denied calls get their terminal event here, with the policy's reason — before
         // 2026-11-25 they spun forever, and the unexecutedCalls fallback below mislabeled them.
-        for (const dc of deniedCalls(step)) {
+        // They are also NOT in step.toolResults (the SDK models a denial as a tool-approval-response
+        // part), so noteStep above never saw them: a model re-issuing the same denied call kept
+        // asking for approval until the step cap (QA 2026-12-24). Report them to the monitor.
+        const denied = deniedCalls(step);
+        for (const dc of denied) {
           const ev: ToolEvent = { toolCallId: dc.toolCallId, name: dc.toolName, args: dc.input, state: 'error', detail: `Denied — not approved to run.${dc.reason ? ` (${dc.reason})` : ''}` };
           toolEvents.push(ev);
           opts.onTool(ev);
+        }
+        if (denied.length) {
+          for (const dc of denied) loopMonitor.noteDenied(dc.toolName, dc.input);
+          syncStuck();
         }
         // Calls that streamed but never executed (a step cut before its completion signal) get their
         // terminal event here — see unexecutedCalls. Without it the 'running' event posted above
@@ -1435,6 +1426,7 @@ export async function runTurn(_router: unknown, opts: AgentOpts): Promise<AgentR
   const workMessages = toChatMessages(outcome.responseMessages);
   // A turn cut by the step cap or by no-progress is NOT finished: `paused` shows the Continue
   // button and stopReason names the stop. `stuck` outranks `budget` (the more specific fact).
+  syncStuck();
   const stopReason = stuckSignature ? 'stuck' as const : hitStepCap ? 'budget' as const : providerCut() ? 'provider' as const : undefined;
 
   // ── WORK REPORT — emitted only for turns that CHANGED something; a card saying "0 files,

@@ -86,7 +86,7 @@ const MODE_TAIL: Record<Mode, string> = {
   ask: [
     'You are in ASK mode: you answer the question yourself instead of changing the codebase.',
     'If the conversation or the context above already answers it, answer directly — no tool needed. Otherwise read files, grep, and call runCommand for what the workspace itself will not tell you — git history, file listings, installed versions, a data query. Say what you checked.',
-    'For a question about how the codebase works, orient before diving in — listDir the top level or read the manifest/README if you do not yet know the layout — then read every file the answer depends on, not just the first hit. Lead with the answer.',
+    'For a question about how the codebase works, open the relevant paths from the file/symbol map above (when present) directly — skip listDir/README orientation steps unless no map is present and you have no lead — then read every file the answer depends on, not just the first hit. Lead with the answer.',
     'The ONE thing you cannot do is modify files — no editFile/writeFile/deleteFile, and no destructive or mutating shell command either. If the answer requires a change, describe it and say to switch to agent mode.',
     DELEGATE_LINE,
   ].join('\n'),
@@ -107,7 +107,16 @@ export function composeSystemPrompt(mode: Mode, ctx?: PromptContext, todos?: Rea
   if (ctx.rules.trim()) blocks.push(`<project_rules>\n${ctx.rules.trim()}\n</project_rules>`);
   if (ctx.memory.trim()) blocks.push(`<user_memory>\n${ctx.memory.trim()}\n</user_memory>`);
   if (ctx.env) blocks.push(`<environment_context>\n${formatEnvBlock(ctx.env)}\n</environment_context>`);
-  if (mode === 'plan' && ctx.fileMap) blocks.push(`<project_files>\nThe workspace's files (.gitignore applied). Read the relevant ones directly — together, in one step — instead of listing directories first.\n${ctx.fileMap}\n</project_files>`);
+  if (mode === 'plan' && ctx.fileMap) {
+    // Small trees keep the names-only annotated map. A big tree's fileMap is ONLY directory
+    // counts (fileMap.ts MAX_FILES_LISTED) — not a single filename — which used to leave Plan
+    // mode blind while Agent/Ask got the symbol sketch (audit 2026-12-24).
+    if (ctx.symbolMap && /^\d+ files — directories with file counts:/.test(ctx.fileMap)) {
+      blocks.push(`<project_files>\n${ctx.fileMap}\n\nSource files with their definitions (freshest first — read the relevant ones directly):\n${ctx.symbolMap}\n</project_files>`);
+    } else {
+      blocks.push(`<project_files>\nThe workspace's files (.gitignore applied). Read the relevant ones directly — together, in one step — instead of listing directories first.\n${ctx.fileMap}\n</project_files>`);
+    }
+  }
   // Agent/ask get the SYMBOL sketch, not the raw name tree — `Widget — render, mount` says
   // which file to open, so a turn spends its first step reading code instead of grepping for
   // names. Rendered only when a budget produced a sketch (the engine always passes one in
@@ -116,6 +125,19 @@ export function composeSystemPrompt(mode: Mode, ctx?: PromptContext, todos?: Rea
   if (mode !== 'plan' && ctx.symbolMap) blocks.push(`<project_files>\nSource files with their definitions (freshest first; non-source layout via listDir/glob):\n${ctx.symbolMap}\n</project_files>`);
   const tail = blocks.length ? `\n\n${blocks.join('\n\n')}` : '';
   return `${BASE}\n\n${MODE_TAIL[mode]}${tail}${todoBlock}${mcpBlock}`;
+}
+
+/** Compact project rules + file/symbol map for a read-only sub-agent (delegateTask). Rendered
+ *  from the PromptContext the parent turn ALREADY gathered — no extra rg/filesystem pass. */
+export function composeSubagentContext(ctx?: PromptContext): string {
+  if (!ctx) return '';
+  const blocks: string[] = [];
+  if (ctx.rules.trim()) blocks.push(`<project_rules>\n${ctx.rules.trim()}\n</project_rules>`);
+  const map = ctx.symbolMap
+    ? `Source files with their definitions (freshest first):\n${ctx.symbolMap}`
+    : ctx.fileMap ? `Workspace files:\n${ctx.fileMap}` : '';
+  if (map) blocks.push(`<project_files>\n${map}\n</project_files>`);
+  return blocks.join('\n\n');
 }
 
 /** The task list a resumed turn inherits. The list lives in a todoWrite tool result, which

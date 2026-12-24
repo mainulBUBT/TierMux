@@ -866,6 +866,14 @@ async function main() {
     ok('20. grant persists in a fresh policy (no re-ask)', d2.type === 'approved' && asked === 0, `asked=${asked}`);
     clearSessionGrants('s20');
 
+    // Ask-mode shell branch used to accept only 'allow' and deny 'allow-always' as "user denied".
+    const askAlways = await resolvePolicy(
+      { toolName: 'runCommand', input: { command: 'npm test' } },
+      { ...prodDefaultPolicy, sessionMode: 'ask' as const, alwaysAllow: new Set<string>() },
+      async () => 'allow-always',
+    );
+    ok('20b. ask-mode allow-always on shell is approved (never misreported as user denial)', askAlways.type === 'approved');
+
     // Engine half: two turns sharing a sessionId — turn 2's edit is auto-approved.
     const ws = makeWorkspace();
     const m1 = createMockModel([
@@ -1363,6 +1371,71 @@ async function main() {
       out.stopReason === 'stuck' && out.paused === true && model.calls.length === 6
         && (model.calls[5].toolChoice as { type?: string } | undefined)?.type === 'none',
       `calls=${model.calls.length} stopReason=${out.stopReason}`);
+  }
+
+  // ── Scenario 27f: an identical DENIED call repeated stops the turn — QA 2026-12-24 ────────────
+  // Denied calls are `tool-approval-response` parts, never `toolResults`, so noteStep never saw
+  // them: a model re-issuing the same forbidden call kept asking for approval until the step cap
+  // (probe: 5 denials → 6 model calls, 5 approval prompts, no stop, no stuck pause).
+  {
+    const ws = makeWorkspace();
+    const denied = { path: 'foo.txt', search: 'hello', replace: 'nope' };
+    const model = createMockModel([
+      { toolCalls: [{ toolName: 'editFile', input: denied }] },
+      { toolCalls: [{ toolName: 'editFile', input: denied }] },
+      { toolCalls: [{ toolName: 'editFile', input: denied }] },
+      { text: 'I could not edit foo.txt — the change was not approved.' },
+    ], 's27f');
+    const tr = engineTracker();
+    const out = await withCommandApproval('always', () => runWithWorkspaceRoot(ws.root, () => engineTurn(model, engineOpts({
+      messages: [{ role: 'user', content: 'edit foo.txt' }],
+      mode: 'agent',
+      sessionId: 's27f',
+      maxStepsPerTurn: 50,
+      ...tr.wire('reject'),
+    }))));
+    ok('27f. three identical denials stop the turn, then ONE tool-less wrap-up',
+      model.calls.length === 4 && (model.calls[3].toolChoice as { type?: string } | undefined)?.type === 'none',
+      `calls=${model.calls.length} toolChoice=${JSON.stringify(model.calls[3]?.toolChoice)}`);
+    ok('27f. the denial loop is a resumable stuck pause, not a silent run to the step cap',
+      out.paused === true && out.stopReason === 'stuck', `paused=${out.paused} stopReason=${out.stopReason}`);
+    ok('27f. the user was asked exactly 3 times, not up to the step cap',
+      tr.asks.length === 3, `asks=${tr.asks.length}`);
+    ok('27f. the file was never touched', ws.read('foo.txt') === 'hello world', ws.read('foo.txt'));
+  }
+
+  // ── Scenario 27g: a control tool (todoWrite) repeated is NOT a repeat-read loop — QA 2026-12-24 ─
+  // todoWrite is in READ_ONLY_TOOLS (the policy auto-approves it), so the read wrapper cached it
+  // and counted it as a repeat read: writing the same task list four times marked the turn stuck
+  // and the host never saw the later writes. Control tools now pass through uncached, uncounted.
+  {
+    const ws = makeWorkspace();
+    const todos = [
+      { content: 'Inspect the config', status: 'pending' as const },
+      { content: 'Fix the redirect', status: 'in_progress' as const },
+    ];
+    const model = createMockModel([
+      { toolCalls: [{ toolName: 'todoWrite', input: { todos } }] },
+      { toolCalls: [{ toolName: 'todoWrite', input: { todos } }] },
+      { toolCalls: [{ toolName: 'todoWrite', input: { todos } }] },
+      { toolCalls: [{ toolName: 'todoWrite', input: { todos } }] },
+      { text: 'listed the plan' },
+    ], 's27g');
+    const seenTodos: number[] = [];
+    const out = await runWithWorkspaceRoot(ws.root, () => engineTurn(model, engineOpts({
+      messages: [{ role: 'user', content: 'plan the work' }],
+      mode: 'agent',
+      autoApprove: true,
+      maxStepsPerTurn: 50,
+      onTodos: (t) => { seenTodos.push(t.length); },
+    })));
+    ok('27g. four identical todoWrite calls do NOT trip the repeat-read guard',
+      model.calls.length === 5 && out.stopReason === undefined,
+      `calls=${model.calls.length} stopReason=${out.stopReason}`);
+    ok('27g. every todoWrite reached the host (never served from a cache)',
+      seenTodos.length === 4, `onTodos=${seenTodos.length}`);
+    const lastMsg = JSON.stringify(model.calls.at(-1)?.messages ?? '');
+    ok('27g. no cached "Identical todoWrite" note was ever injected', !lastMsg.includes('Identical todoWrite'));
   }
 
   // ── Scenario 27e: an EDIT invalidates the read cache ────────────────────────
